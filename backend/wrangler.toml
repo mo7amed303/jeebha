@@ -7,3 +7,6 @@ workers_dev = true
 binding = "DB"
 database_name = "jeebha-db"
 database_id = "206f9ea4-7265-44e3-8e71-ae8340c222c8"
+
+[triggers]
+crons = ["0 6 * * *"]
