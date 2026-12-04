@@ -9,10 +9,10 @@ export function normalize(v,source,old,now){
  if(!/^\d{1,20}$/.test(lot)||price===null||price===''||!Number.isFinite(Number(price))||Number(price)<=0||Number(price)>=1500||!['open','live'].includes(String(v.auction?.state).toLowerCase())||v.platform!==(source==='Copart'?'copart':'iaai'))return null;
  return {id:source+'-'+lot,source,lot,title:text(v.title)||'Vehicle '+lot,buy_now_cents:Math.round(Number(price)*100),first_seen:old?.first_seen||now,updated_at:now,vin:text(v.vin,30),damage:text(v.condition?.primary_damage),location:text(v.location?.display),image_urls:(Array.isArray(v.media?.thumbs)?v.media.thumbs:[]).slice(0,12).map(https).filter(Boolean),source_url:source==='Copart'?'https://www.copart.com/lot/'+lot:null};
 }
-export async function syncFeed(env){
+export async function syncFeed(env,sourceName){
  if(!env.APIBARA_API_KEY)return;
  await initFeed(env.DB);
- for(const source of ['Copart','IAA']){
+ for(const source of [sourceName].filter(x=>['Copart','IAA'].includes(x))){
   try{
    const old=await env.DB.prepare('SELECT payload, refreshed_at FROM auction_feed WHERE source=?').bind(source).first();
    if(old&&old.refreshed_at.slice(0,10)===new Date().toISOString().slice(0,10))continue;
