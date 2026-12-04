@@ -4,23 +4,24 @@ export async function initFeed(db){
 }
 const text=(v,n=200)=>typeof v==='string'?v.slice(0,n):'';
 function https(v){try{const u=new URL(v);return u.protocol==='https:'?u.href:null}catch{return null}}
+function cents(value){if(value===null||value===undefined||value===''||typeof value==='boolean')return null;const n=Number(value);return Number.isFinite(n)&&n>=0&&Number.isSafeInteger(Math.round(n*100))?Math.round(n*100):null}
 export function normalize(v,source,old,now){
- const lot=String(v.lot_number??'');const price=v.pricing?.buy_now_usd;
- if(!/^\d{1,20}$/.test(lot)||price===null||price===''||!Number.isFinite(Number(price))||Number(price)<=0||Number(price)>=1500||!['open','live'].includes(String(v.auction?.state).toLowerCase())||v.platform!==(source==='Copart'?'copart':'iaai'))return null;
- return {id:source+'-'+lot,source,lot,title:text(v.title)||'Vehicle '+lot,buy_now_cents:Math.round(Number(price)*100),first_seen:old?.first_seen||now,updated_at:now,vin:text(v.vin,30),damage:text(v.condition?.primary_damage),location:text(v.location?.display),image_urls:(Array.isArray(v.media?.thumbs)?v.media.thumbs:[]).slice(0,12).map(https).filter(Boolean),source_url:source==='Copart'?'https://www.copart.com/lot/'+lot:null};
+ const lot=String(v.lot_number??'');const buy=cents(v.pricing?.buy_now_usd);const bid=cents(v.pricing?.current_bid_usd);
+ if(!/^\d{1,20}$/.test(lot)||!['open','live'].includes(String(v.auction?.state).toLowerCase())||v.platform!==(source==='Copart'?'copart':'iaai'))return null;
+ return {id:source+'-'+lot,source,lot,title:text(v.title)||'Vehicle '+lot,buy_now_cents:buy>0?buy:null,current_bid_cents:bid,auction_state:String(v.auction?.state),feed_version:2,first_seen:old?.first_seen||now,updated_at:now,vin:text(v.vin,30),damage:text(v.condition?.primary_damage),location:text(v.location?.display),image_urls:(Array.isArray(v.media?.thumbs)?v.media.thumbs:[]).slice(0,12).map(https).filter(Boolean),source_url:source==='Copart'?'https://www.copart.com/lot/'+lot:null};
 }
 export async function syncFeed(env,sourceName){
  if(!env.APIBARA_API_KEY)return;
  await initFeed(env.DB);
  for(const source of [sourceName].filter(x=>['Copart','IAA'].includes(x))){
-  const day=new Date().toISOString().slice(0,10);
+  const day=new Date().toISOString().slice(0,10)+':all-v2';
   const claim=await env.DB.prepare("INSERT INTO auction_attempt(source,day,status) VALUES(?,?,'running') ON CONFLICT(source) DO UPDATE SET day=excluded.day,status='running',http_status=NULL,matched=NULL WHERE auction_attempt.day<>excluded.day").bind(source,day).run();
   if(!claim.meta.changes)continue;
   const report=async(status,http=null,matched=null)=>env.DB.prepare('UPDATE auction_attempt SET status=?,http_status=?,matched=? WHERE source=? AND day=?').bind(status,http,matched,source,day).run();
   try{
    const old=await env.DB.prepare('SELECT payload, refreshed_at FROM auction_feed WHERE source=?').bind(source).first();
-   if(old&&old.refreshed_at.slice(0,10)===day){await report('ok',200,JSON.parse(old.payload).length);continue;}
-   const query=new URLSearchParams({platform:source==='Copart'?'copart':'iaai',lot_status:'Buy Now',lot_sub_status:'Open',price_max:'1500',per_page:'20'});
+   
+   const query=new URLSearchParams({platform:source==='Copart'?'copart':'iaai',lot_status:'All',lot_sub_status:'Open',per_page:'20'});
    const response=await fetch('https://apibara.tech/api/v1/vehicle-auction/vehicles?'+query,{headers:{Accept:'application/json','X-API-Key':env.APIBARA_API_KEY}});
    if(!response.ok){await report('provider_error',response.status);continue}
    const data=await response.json();if(!Array.isArray(data.data)){await report('unexpected_response',response.status);continue}
@@ -32,13 +33,14 @@ export async function syncFeed(env,sourceName){
 }
 export async function readFeed(env,filters){
  await initFeed(env.DB);
- const initial=await env.DB.prepare('SELECT source FROM auction_feed').all();
- if(env.APIBARA_API_KEY){const missing=['Copart','IAA'].filter(source=>!initial.results.some(row=>row.source===source));for(const source of missing)await syncFeed(env,source);}
+ const initial=await env.DB.prepare('SELECT source,payload FROM auction_feed').all();
+ if(env.APIBARA_API_KEY){const missing=['Copart','IAA'].filter(source=>!initial.results.some(row=>row.source===source&&JSON.parse(row.payload).some(v=>v.feed_version===2)));for(const source of missing)await syncFeed(env,source);}
  const attempts=await env.DB.prepare('SELECT source,day,status,http_status,matched FROM auction_attempt').all();
  const res=await env.DB.prepare('SELECT source,payload,refreshed_at FROM auction_feed').all();
  const snapshots=res.results||[];
  const fresh=snapshots.filter(s=>Date.now()-Date.parse(s.refreshed_at)<36*3600000);
- const rows=fresh.flatMap(s=>JSON.parse(s.payload)).filter(v=>(!filters.source||v.source===filters.source)&&v.buy_now_cents<filters.max*100&&[v.title,v.vin,v.lot].some(x=>String(x).toLowerCase().includes(filters.q.toLowerCase())));
- rows.sort((a,b)=>filters.sort==='price'?a.buy_now_cents-b.buy_now_cents:b.first_seen.localeCompare(a.first_seen));
+ const price=v=>filters.buy?v.buy_now_cents:(v.current_bid_cents??v.buy_now_cents);
+ const rows=fresh.flatMap(s=>JSON.parse(s.payload)).filter(v=>(!filters.source||v.source===filters.source)&&(!filters.buy||v.buy_now_cents>0)&&(filters.max===null||(price(v)!==null&&price(v)!==undefined&&price(v)<=filters.max*100))&&[v.title,v.vin,v.lot].some(x=>String(x).toLowerCase().includes(filters.q.toLowerCase())));
+ rows.sort((a,b)=>filters.sort==='price'?(price(a)??Infinity)-(price(b)??Infinity):b.first_seen.localeCompare(a.first_seen));
  return {vehicles:rows,mode:'provider_snapshot',configured:!!env.APIBARA_API_KEY,coverage:'limited_daily_sample',sync_status:attempts.results,last_sync:snapshots.map(({source,refreshed_at})=>({source,refreshed_at})),stale_sources:snapshots.filter(s=>!fresh.includes(s)).map(s=>s.source)};
 }
