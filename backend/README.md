@@ -1,0 +1,2 @@
+# Jeebha backend
+Create a D1 database named jeebha-db in Cloudflare, replace REPLACE_WITH_D1_ID in wrangler.toml with its ID. From backend run `npx wrangler d1 execute jeebha-db --remote --file=schema.sql` then `npx wrangler deploy`. Verify /health and /vehicles. Empty results are expected until a licensed auction feed is configured. Public read-only endpoints; authentication, admin writes, orders and frontend integration are not implemented. Never commit API secrets.
