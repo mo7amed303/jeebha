@@ -1,6 +1,6 @@
-// One bounded page per platform per day. No public upstream request endpoint.
+// One bounded page per platform per day. Daily quota guard shared by scheduled and initial sync.
 export async function initFeed(db){
- await db.prepare("CREATE TABLE IF NOT EXISTS auction_feed (source TEXT PRIMARY KEY, payload TEXT NOT NULL, refreshed_at TEXT NOT NULL)").run();
+ await db.batch([db.prepare("CREATE TABLE IF NOT EXISTS auction_feed (source TEXT PRIMARY KEY, payload TEXT NOT NULL, refreshed_at TEXT NOT NULL)"),db.prepare("CREATE TABLE IF NOT EXISTS auction_attempt (source TEXT PRIMARY KEY, day TEXT NOT NULL, status TEXT NOT NULL, http_status INTEGER, matched INTEGER)")]);
 }
 const text=(v,n=200)=>typeof v==='string'?v.slice(0,n):'';
 function https(v){try{const u=new URL(v);return u.protocol==='https:'?u.href:null}catch{return null}}
@@ -13,25 +13,32 @@ export async function syncFeed(env,sourceName){
  if(!env.APIBARA_API_KEY)return;
  await initFeed(env.DB);
  for(const source of [sourceName].filter(x=>['Copart','IAA'].includes(x))){
+  const day=new Date().toISOString().slice(0,10);
+  const claim=await env.DB.prepare("INSERT INTO auction_attempt(source,day,status) VALUES(?,?,'running') ON CONFLICT(source) DO UPDATE SET day=excluded.day,status='running',http_status=NULL,matched=NULL WHERE auction_attempt.day<>excluded.day").bind(source,day).run();
+  if(!claim.meta.changes)continue;
+  const report=async(status,http=null,matched=null)=>env.DB.prepare('UPDATE auction_attempt SET status=?,http_status=?,matched=? WHERE source=? AND day=?').bind(status,http,matched,source,day).run();
   try{
    const old=await env.DB.prepare('SELECT payload, refreshed_at FROM auction_feed WHERE source=?').bind(source).first();
-   if(old&&old.refreshed_at.slice(0,10)===new Date().toISOString().slice(0,10))continue;
+   if(old&&old.refreshed_at.slice(0,10)===day){await report('ok',200,JSON.parse(old.payload).length);continue;}
    const query=new URLSearchParams({platform:source==='Copart'?'copart':'iaai',lot_status:'Buy Now',lot_sub_status:'Open',price_max:'1500',per_page:'20'});
    const response=await fetch('https://apibara.tech/api/v1/vehicle-auction/vehicles?'+query,{headers:{Accept:'application/json','X-API-Key':env.APIBARA_API_KEY}});
-   if(!response.ok){console.warn('auction sync',source,response.status);continue}
-   const data=await response.json();if(!Array.isArray(data.data)){console.warn('unexpected auction response',source);continue}
+   if(!response.ok){await report('provider_error',response.status);continue}
+   const data=await response.json();if(!Array.isArray(data.data)){await report('unexpected_response',response.status);continue}
    const prior=new Map((old?JSON.parse(old.payload):[]).map(v=>[v.lot,v]));const now=new Date().toISOString();
    const rows=data.data.slice(0,20).map(v=>normalize(v,source,prior.get(String(v.lot_number)),now)).filter(Boolean);
-   await env.DB.prepare('INSERT INTO auction_feed(source,payload,refreshed_at) VALUES(?,?,?) ON CONFLICT(source) DO UPDATE SET payload=excluded.payload,refreshed_at=excluded.refreshed_at').bind(source,JSON.stringify(rows),now).run();
-  }catch(e){console.warn('auction sync failed',source)}
+   await env.DB.prepare('INSERT INTO auction_feed(source,payload,refreshed_at) VALUES(?,?,?) ON CONFLICT(source) DO UPDATE SET payload=excluded.payload,refreshed_at=excluded.refreshed_at').bind(source,JSON.stringify(rows),now).run();await report('ok',200,rows.length);
+  }catch(e){await report('sync_error');}
  }
 }
 export async function readFeed(env,filters){
  await initFeed(env.DB);
+ const initial=await env.DB.prepare('SELECT source FROM auction_feed').all();
+ if(env.APIBARA_API_KEY){const missing=['Copart','IAA'].filter(source=>!initial.results.some(row=>row.source===source));for(const source of missing)await syncFeed(env,source);}
+ const attempts=await env.DB.prepare('SELECT source,day,status,http_status,matched FROM auction_attempt').all();
  const res=await env.DB.prepare('SELECT source,payload,refreshed_at FROM auction_feed').all();
  const snapshots=res.results||[];
  const fresh=snapshots.filter(s=>Date.now()-Date.parse(s.refreshed_at)<36*3600000);
  const rows=fresh.flatMap(s=>JSON.parse(s.payload)).filter(v=>(!filters.source||v.source===filters.source)&&v.buy_now_cents<filters.max*100&&[v.title,v.vin,v.lot].some(x=>String(x).toLowerCase().includes(filters.q.toLowerCase())));
  rows.sort((a,b)=>filters.sort==='price'?a.buy_now_cents-b.buy_now_cents:b.first_seen.localeCompare(a.first_seen));
- return {vehicles:rows,mode:'provider_snapshot',configured:!!env.APIBARA_API_KEY,coverage:'limited_daily_sample',last_sync:snapshots.map(({source,refreshed_at})=>({source,refreshed_at})),stale_sources:snapshots.filter(s=>!fresh.includes(s)).map(s=>s.source)};
+ return {vehicles:rows,mode:'provider_snapshot',configured:!!env.APIBARA_API_KEY,coverage:'limited_daily_sample',sync_status:attempts.results,last_sync:snapshots.map(({source,refreshed_at})=>({source,refreshed_at})),stale_sources:snapshots.filter(s=>!fresh.includes(s)).map(s=>s.source)};
 }
