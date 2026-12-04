@@ -4,4 +4,4 @@ compatibility_date = "2026-12-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "jeebha-db"
-database_id = "REPLACE_WITH_D1_ID"
+database_id = "206f9ea4-7265-44e3-8e71-ae8340c222c8"
