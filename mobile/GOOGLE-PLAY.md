@@ -1,0 +1,5 @@
+# Jeebha Google Play release checklist
+Package: com.jeebha.auto. Android target API 36. Free download; Premium and Gold remain interest requests, not paid purchases.
+The Actions artifact Jeebha-Play-AAB-UNSIGNED is a release bundle for the owner's upload-key signing. It is NOT upload-ready until signed. Use Android Studio Generate Signed Bundle / APK with your own securely backed-up upload keystore, or jarsigner with that keystore. Never commit signing keys or passwords. Enable Play App Signing in Play Console.
+Before public submission: test on physical devices; verify system-bar insets and all authentication flows; implement in-app and web account deletion; publish accurate privacy policy and complete Data safety; verify provider permission to publicly redistribute auction data and photos; supply reviewer access and screenshots; check all policies including WebView functionality, billing if paid digital features are enabled, and current target API. Complete applicable closed testing.
+This checklist is not certification of compliance or proof of store submission.
