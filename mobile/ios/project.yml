@@ -1,0 +1,22 @@
+name: Jeebha
+options:
+  bundleIdPrefix: com.jeebha
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  Jeebha:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jeebha.auto
+        PRODUCT_NAME: Jeebha
+        INFOPLIST_KEY_CFBundleDisplayName: Jeebha
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        MARKETING_VERSION: "1.2"
+        CURRENT_PROJECT_VERSION: "3"
+        SWIFT_VERSION: "5.0"
