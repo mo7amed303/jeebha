@@ -1,1 +1,1 @@
-{"name":"Jeebha | جيبها","short_name":"Jeebha","start_url":"./","display":"standalone","background_color":"#f5f7fa","theme_color":"#10243e","icons":[{"src":"icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}
+{"name":"Jeebha | جيبها","short_name":"Jeebha","start_url":"./","display":"standalone","background_color":"#f5f7fa","theme_color":"#10243e","icons":[{"src":"icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"},{"src":"jeebha-logo.webp","sizes":"128x128","type":"image/webp","purpose":"any"}]}
