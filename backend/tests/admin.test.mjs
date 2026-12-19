@@ -42,3 +42,34 @@ test('Admin auth, real data, pricing, user suspension, estimates, ledger and fee
  assert.equal((await call('/admin/logout',{},token)).status,200);assert.equal((await call('/admin/data',undefined,token)).status,401);
  delete env.ADMIN_ACCESS_KEY;assert.equal((await call('/admin/data')).status,503);assert.equal((await call('/pricing')).status,200);
 });
+test('Korean domain selection, private review, native currency and publication',async t=>{
+ const {env,call}=fixture();
+ const {token}=(await call('/admin/login',{password:env.ADMIN_ACCESS_KEY})).body;
+ const act=b=>call('/admin/action',b,token);
+ const read=()=>call('/vehicles?country=KR');
+ assert.equal((await read()).body.configured,false);
+ assert.equal((await call('/vehicles?country=KR&source=IAA')).status,400);
+ env.KOREACARS_API_KEY='fixture-secret';
+ const domains=[{id:80,domain:'auction.autobell.co.kr'},{id:95,domain:'lotteautoauction.net'},{id:82,domain:'autowini.com'}];
+ const calls=[];
+ t.mock.method(globalThis,'fetch',async u=>{
+  calls.push(u.pathname);assert.equal(u.searchParams.get('api_key'),env.KOREACARS_API_KEY);
+  if(u.pathname==='/domains')return Response.json(domains);
+  const domain=domains.find(d=>String(d.id)===u.searchParams.get('domains[]'));
+  assert.equal(u.searchParams.get('is_auction'),'true');
+  const lot={external:{id:'a-5',domain:{name:domain.domain,id:domain.id},url:'https://'+domain.domain+'/lot'},archived:false,is_auction:true,price:{price:3000000,currency:{name:'krw'}},current_bid:1500000,images:[{original:'https://example.org/car.jpg'},{original:'https://example.org/?api_key=fixture-secret'}]};
+  return Response.json({data:[{brand:{name:'Kia'},model:{name:'K5'},listings:[{...lot,archived:true},{...lot,external:{...lot.external,id:'old'},auction_at:'2000-01-01'},{...lot,is_auction:false},lot]}]})
+ });
+ for(const source of ['Autobell','LOTTE','AuctionWini','LOTTE'])assert.equal((await act({action:'sync',source})).status,200);
+ assert.equal(calls.length,5);assert.equal((await read()).body.vehicles.length,0);
+ const view=(await call('/admin/data',undefined,token)).body;
+ assert.equal(view.vehicles.length,2);assert.equal(view.feeds.find(x=>x.source==='AuctionWini').status,'not_in_key');
+ assert.equal(view.vehicles[0].current_bid_cents,null);
+ assert.equal((await act({action:'settings',settings:{...view.settings,krPublic:true,krw:1500}})).status,200);
+ const feed=(await read()).body;assert.equal(feed.vehicles.length,2);assert(!JSON.stringify(feed).includes('fixture-secret'));
+ assert.equal(feed.vehicles[0].current_bid_cents,100000);assert.equal(feed.vehicles[0].image_urls.length,1);assert.equal(feed.vehicles[0].buy_now_cents,null);
+ assert.equal((await call('/vehicles?country=KR&max=999')).body.vehicles.length,0);
+ assert.equal((await call('/vehicles')).body.vehicles.length,0);
+ assert.equal((await act({action:'vehicle',id:'LOTTE-a-5',hidden:true})).status,200);
+ assert.equal((await read()).body.vehicles.length,1);
+});

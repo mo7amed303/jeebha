@@ -10,7 +10,7 @@ struct JeebhaApp: App {
 }
 
 struct JeebhaScreen: UIViewRepresentable {
-    let home = URL(string: "https://jeebha-p7eg.onrender.com/")!
+    let home = URL(string: "https://jeebha-p7eg.onrender.com/?v=6")!
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -56,3 +56,4 @@ struct JeebhaScreen: UIViewRepresentable {
         }
     }
 }
+
