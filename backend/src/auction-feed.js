@@ -1,3 +1,4 @@
+import {config,hiddenLots,sourceEnabled} from './management.js';
 // One bounded page per platform per day. Daily quota guard shared by scheduled and initial sync.
 export async function initFeed(db){
  await db.batch([db.prepare("CREATE TABLE IF NOT EXISTS auction_feed (source TEXT PRIMARY KEY, payload TEXT NOT NULL, refreshed_at TEXT NOT NULL)"),db.prepare("CREATE TABLE IF NOT EXISTS auction_attempt (source TEXT PRIMARY KEY, day TEXT NOT NULL, status TEXT NOT NULL, http_status INTEGER, matched INTEGER)")]);
@@ -13,7 +14,8 @@ export function normalize(v,source,old,now){
 export async function syncFeed(env,sourceName){
  if(!env.APIBARA_API_KEY)return;
  await initFeed(env.DB);
- for(const source of [sourceName].filter(x=>['Copart','IAA'].includes(x))){
+ const settings=await config(env.DB);
+ for(const source of [sourceName].filter(x=>['Copart','IAA'].includes(x)&&sourceEnabled(x,settings))){
   const day=new Date().toISOString().slice(0,10)+':all-v2';
   const claim=await env.DB.prepare("INSERT INTO auction_attempt(source,day,status) VALUES(?,?,'running') ON CONFLICT(source) DO UPDATE SET day=excluded.day,status='running',http_status=NULL,matched=NULL WHERE auction_attempt.day<>excluded.day").bind(source,day).run();
   if(!claim.meta.changes)continue;
@@ -33,6 +35,7 @@ export async function syncFeed(env,sourceName){
 }
 export async function readFeed(env,filters){
  await initFeed(env.DB);
+ const settings=await config(env.DB);const hides=await hiddenLots(env.DB);
  const initial=await env.DB.prepare('SELECT source,payload FROM auction_feed').all();
  if(env.APIBARA_API_KEY){const missing=['Copart','IAA'].filter(source=>!initial.results.some(row=>row.source===source&&JSON.parse(row.payload).some(v=>v.feed_version===2)));for(const source of missing)await syncFeed(env,source);}
  const attempts=await env.DB.prepare('SELECT source,day,status,http_status,matched FROM auction_attempt').all();
@@ -40,7 +43,7 @@ export async function readFeed(env,filters){
  const snapshots=res.results||[];
  const fresh=snapshots.filter(s=>Date.now()-Date.parse(s.refreshed_at)<36*3600000);
  const price=v=>filters.buy?v.buy_now_cents:(v.current_bid_cents??v.buy_now_cents);
- const rows=fresh.flatMap(s=>JSON.parse(s.payload)).filter(v=>(!filters.source||v.source===filters.source)&&(!filters.buy||v.buy_now_cents>0)&&(filters.max===null||(price(v)!==null&&price(v)!==undefined&&price(v)<=filters.max*100))&&[v.title,v.vin,v.lot].some(x=>String(x).toLowerCase().includes(filters.q.toLowerCase())));
+ const rows=fresh.flatMap(s=>JSON.parse(s.payload)).filter(v=>sourceEnabled(v.source,settings)&&!hides.has(v.id)&&(!filters.source||v.source===filters.source)&&(!filters.buy||v.buy_now_cents>0)&&(filters.max===null||(price(v)!==null&&price(v)!==undefined&&price(v)<=filters.max*100))&&[v.title,v.vin,v.lot].some(x=>String(x).toLowerCase().includes(filters.q.toLowerCase())));
  rows.sort((a,b)=>filters.sort==='price'?(price(a)??Infinity)-(price(b)??Infinity):b.first_seen.localeCompare(a.first_seen));
  return {vehicles:rows,mode:'provider_snapshot',configured:!!env.APIBARA_API_KEY,coverage:'limited_daily_sample',sync_status:attempts.results,last_sync:snapshots.map(({source,refreshed_at})=>({source,refreshed_at})),stale_sources:snapshots.filter(s=>!fresh.includes(s)).map(s=>s.source)};
 }
