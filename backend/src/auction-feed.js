@@ -1,4 +1,4 @@
-import {syncKorea,korea,convert,ended} from './korea.js';
+import {providerKey,published,syncKorea,korea,convert,ended} from './korea.js';
 import {config,hiddenLots,sourceEnabled} from './management.js';
 // One bounded page per platform per day. Daily quota guard shared by scheduled and initial sync.
 export async function initFeed(db){
@@ -13,7 +13,7 @@ export function normalize(v,source,old,now){
  return {id:source+'-'+lot,source,lot,title:text(v.title)||'Vehicle '+lot,buy_now_cents:buy>0?buy:null,current_bid_cents:bid,auction_state:String(v.auction?.state),feed_version:2,first_seen:old?.first_seen||now,updated_at:now,vin:text(v.vin,30),damage:text(v.condition?.primary_damage),location:text(v.location?.display),image_urls:(Array.isArray(v.media?.thumbs)?v.media.thumbs:[]).slice(0,12).map(https).filter(Boolean),source_url:source==='Copart'?'https://www.copart.com/lot/'+lot:null};
 }
 export async function syncFeed(env,sourceName){
- if(korea.includes(sourceName)){if(!env.KOREACARS_API_KEY)return;await initFeed(env.DB);if(sourceEnabled(sourceName,await config(env.DB)))await syncKorea(env,sourceName);return}if(!env.APIBARA_API_KEY)return;
+ if(korea.includes(sourceName)){if(!providerKey(env,sourceName))return;await initFeed(env.DB);if(sourceEnabled(sourceName,await config(env.DB)))await syncKorea(env,sourceName);return}if(!env.APIBARA_API_KEY)return;
  await initFeed(env.DB);
  const settings=await config(env.DB);
  for(const source of [sourceName].filter(x=>['Copart','IAA'].includes(x)&&sourceEnabled(x,settings))){
@@ -43,10 +43,10 @@ export async function readFeed(env,filters){
  const res=await env.DB.prepare('SELECT source,payload,refreshed_at FROM auction_feed').all();
  const kr=filters.country==='KR';
  const scope=s=>korea.includes(s)===kr&&(!filters.source||s===filters.source);
- const snapshots=(res.results||[]).filter(x=>scope(x.source)&&sourceEnabled(x.source,settings)&&(!kr||settings.krPublic&&env.KOREACARS_API_KEY&&attempts.results.some(a=>a.source===x.source&&a.status==='ok')));
+ const snapshots=(res.results||[]).filter(x=>scope(x.source)&&sourceEnabled(x.source,settings)&&(!kr||published(x.source,settings)&&providerKey(env,x.source)&&attempts.results.some(a=>a.source===x.source&&a.status==='ok')));
  const fresh=snapshots.filter(s=>Date.now()-Date.parse(s.refreshed_at)<36*3600000);
  const price=v=>filters.buy?v.buy_now_cents:(v.current_bid_cents??v.buy_now_cents??v.reference_cents);
- const rows=fresh.flatMap(s=>JSON.parse(s.payload)).map(v=>convert(v,settings)).filter(v=>!ended(v.auction_at)&&sourceEnabled(v.source,settings)&&!hides.has(v.id)&&(!filters.source||v.source===filters.source)&&(!filters.buy||v.buy_now_cents>0)&&(filters.max===null||(price(v)!==null&&price(v)!==undefined&&price(v)<=filters.max*100))&&[v.title,v.vin,v.lot].some(x=>String(x).toLowerCase().includes(filters.q.toLowerCase())));
+ const rows=fresh.flatMap(s=>JSON.parse(s.payload)).map(v=>convert(v.source==='OnBid'&&!settings.onbidPhotos?{...v,image_urls:[]}:v,settings)).filter(v=>!ended(v.auction_at)&&sourceEnabled(v.source,settings)&&!hides.has(v.id)&&(!filters.source||v.source===filters.source)&&(!filters.buy||v.buy_now_cents>0)&&(filters.max===null||(price(v)!==null&&price(v)!==undefined&&price(v)<=filters.max*100))&&[v.title,v.vin,v.lot].some(x=>String(x).toLowerCase().includes(filters.q.toLowerCase())));
  rows.sort((a,b)=>filters.sort==='price'?(price(a)??Infinity)-(price(b)??Infinity):b.first_seen.localeCompare(a.first_seen));
- return {vehicles:rows,mode:'provider_snapshot',country:kr?'KR':'US',configured:kr?!!env.KOREACARS_API_KEY:!!env.APIBARA_API_KEY,published:!kr||settings.krPublic,coverage:'limited_daily_sample',sync_status:attempts.results.filter(x=>scope(x.source)).map(({source,status})=>({source,status})),last_sync:snapshots.map(({source,refreshed_at})=>({source,refreshed_at})),stale_sources:snapshots.filter(s=>!fresh.includes(s)).map(s=>s.source)};
+ return {vehicles:rows,mode:'provider_snapshot',country:kr?'KR':'US',configured:kr?korea.some(s=>scope(s)&&!!providerKey(env,s)):!!env.APIBARA_API_KEY,published:!kr||korea.some(s=>scope(s)&&!!providerKey(env,s)&&published(s,settings)&&sourceEnabled(s,settings)),coverage:'limited_daily_sample',sync_status:attempts.results.filter(x=>scope(x.source)).map(({source,status})=>({source,status})),last_sync:snapshots.map(({source,refreshed_at})=>({source,refreshed_at})),stale_sources:snapshots.filter(s=>!fresh.includes(s)).map(s=>s.source)};
 }

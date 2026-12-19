@@ -1,4 +1,4 @@
-import {korea,convert,ended} from './korea.js';
+import {providerKey,published,korea,convert,ended} from './korea.js';
 import {init, limited, digest, random} from './accounts.js';
 import {baseSettings, config, initManagement, pricing, sources, plans, ports, hiddenLots, sourceEnabled} from './management.js';
 import {initFeed,syncFeed} from './auction-feed.js';
@@ -37,8 +37,8 @@ export async function adminRoute(req,env,path,json){
    db.prepare("SELECT (SELECT COUNT(*) FROM jeebha_quotes) quotes, (SELECT COALESCE(SUM(CASE WHEN kind='revenue' THEN amount_cents ELSE 0 END),0) FROM jeebha_ledger) revenue_cents, (SELECT COALESCE(SUM(CASE WHEN kind='expense' THEN amount_cents ELSE 0 END),0) FROM jeebha_ledger) expense_cents").first(),all(db,'SELECT * FROM jeebha_admin_audit ORDER BY id DESC LIMIT 100'),
    db.prepare("SELECT COUNT(*) count FROM jeebha_accounts WHERE instr(email,?)>0 OR ?=''").bind(q,q).first()
   ]);
-  const vehicles=snapshot.flatMap(s=>JSON.parse(s.payload).map(v=>({...convert(v,p.settings),hidden:hides.has(v.id),stale:ended(v.auction_at)||Date.now()-Date.parse(s.refreshed_at)>=36*3600000})));
-  return json({...p,accounts:accounts.results,account_total:accountTotal.count,page,counts,vehicles,feeds:sources.map(source=>({source,configured:korea.includes(source)?!!env.KOREACARS_API_KEY:!!env.APIBARA_API_KEY,enabled:sourceEnabled(source,p.settings),refreshed_at:snapshot.find(s=>s.source===source)?.refreshed_at??null,...(attempts.find(a=>a.source===source)??{})})),quotes,ledger,totals,audit})
+  const vehicles=snapshot.flatMap(s=>JSON.parse(s.payload).map(v=>({...convert(v,p.settings),published:!!providerKey(env,v.source)&&sourceEnabled(v.source,p.settings)&&published(v.source,p.settings)&&attempts.some(a=>a.source===v.source&&a.status==="ok"),hidden:hides.has(v.id),stale:ended(v.auction_at)||Date.now()-Date.parse(s.refreshed_at)>=36*3600000})));
+  return json({...p,accounts:accounts.results,account_total:accountTotal.count,page,counts,vehicles,feeds:sources.map(source=>({source,configured:!!providerKey(env,source),enabled:sourceEnabled(source,p.settings),refreshed_at:snapshot.find(s=>s.source===source)?.refreshed_at??null,...(attempts.find(a=>a.source===source)??{})})),quotes,ledger,totals,audit})
  }
  if(path!=='/admin/action'||method!=='POST')return json({error:'Not found'},404);
  const a=body.action;let target='',ops=[];
@@ -51,7 +51,7 @@ export async function adminRoute(req,env,path,json){
   const s=body.settings;if(!s||Object.keys(baseSettings).some(k=>typeof baseSettings[k]==='boolean'?typeof s[k]!=='boolean':!num(s[k])||(k==='rate'&&s[k]<=0))||s.basic!==0)return invalid();
   const clean=Object.fromEntries(Object.keys(baseSettings).map(k=>[k,s[k]]));ops=[db.prepare('INSERT INTO jeebha_config(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').bind(JSON.stringify(clean))];target='pricing and sources';
  }else if(a==='vehicle'){
-  if(!str(body.id,100)||!/^(?:(?:Copart|IAA)-\d{1,20}|(?:Autobell|LOTTE|AuctionWini)-[a-zA-Z0-9_.-]{1,80})$/.test(body.id)||typeof body.hidden!=='boolean')return invalid();
+  if(!str(body.id,100)||!/^(?:(?:Copart|IAA)-\d{1,20}|(?:Autobell|LOTTE|AuctionWini|OnBid|XAPI)-[a-zA-Z0-9_.-]{1,80})$/.test(body.id)||typeof body.hidden!=='boolean')return invalid();
   target=body.id;ops=[body.hidden?db.prepare('INSERT OR IGNORE INTO jeebha_hidden_lots(id) VALUES(?)').bind(body.id):db.prepare('DELETE FROM jeebha_hidden_lots WHERE id=?').bind(body.id)];
  }else if(a==='shipping'){
   if(!str(body.origin,150)||!ports.includes(body.destination)||!num(body.inland)||!num(body.ocean)||(body.id!=null&&!id(body.id)))return invalid();
@@ -71,7 +71,7 @@ export async function adminRoute(req,env,path,json){
   if(!['revenue','expense'].includes(body.kind)||!num(body.amount)||body.amount<=0||!str(body.description,250)||!/^\d{4}-\d{2}-\d{2}$/.test(body.date||'')||!Number.isFinite(Date.parse(body.date))||new Date(body.date).toISOString().slice(0,10)!==body.date)return invalid();
   target=body.kind;ops=[db.prepare('INSERT INTO jeebha_ledger(kind,amount_cents,description,entry_date) VALUES(?,?,?,?)').bind(body.kind,cents(body.amount),body.description.trim(),body.date)];
  }else if(a==='sync'){
-  if(!sources.includes(body.source))return invalid();if(!(korea.includes(body.source)?env.KOREACARS_API_KEY:env.APIBARA_API_KEY))return json({error:'Provider key not configured'},409);if(!sourceEnabled(body.source,await config(db)))return json({error:'Source is disabled'},409);
+  if(!sources.includes(body.source))return invalid();if(!(providerKey(env,body.source)))return json({error:'Provider key not configured'},409);if(!sourceEnabled(body.source,await config(db)))return json({error:'Source is disabled'},409);
   await syncFeed(env,body.source);target=body.source;ops=[db.prepare('INSERT INTO jeebha_admin_audit(action,target) VALUES(?,?)').bind(a,target)];await db.batch(ops);return json({ok:true,note:'Daily provider quota respected; see sync status.'})
  }else return invalid();
  ops.push(db.prepare('INSERT INTO jeebha_admin_audit(action,target) VALUES(?,?)').bind(a,target));await db.batch(ops);return json({ok:true})

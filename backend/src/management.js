@@ -1,5 +1,5 @@
 import {korea} from './korea.js';
-export const baseSettings={krw:0,autobell:true,lotte:true,auctionwini:true,krPublic:false,krLand:0,krSea:0,krFee:0,fee:450,gate:174,broker:100,land:350,sea:850,other:100,customs:0,rate:7,copart:true,iaa:true, basic:0,premium:0,gold:0};
+export const baseSettings={krw:0,autobell:true,lotte:true,auctionwini:true,xapi:true,onbid:true,xapiPublic:false,onbidPublic:true,onbidPhotos:false,krPublic:false,krLand:0,krSea:0,krFee:0,fee:450,gate:174,broker:100,land:350,sea:850,other:100,customs:0,rate:7,copart:true,iaa:true, basic:0,premium:0,gold:0};
 export const sources=['Copart','IAA',...korea];
 export const plans=['basic','premium','gold'];
 export const ports=['Tripoli','Misrata','Benghazi'];
