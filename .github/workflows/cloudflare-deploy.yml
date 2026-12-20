@@ -1,0 +1,60 @@
+name: Deploy Jeebha Worker (free)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jeebha-production-worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test official-only Korean integration
+        run: node --test backend/tests/admin.test.mjs
+      - name: Check deployment credentials
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Configure CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in repository Actions secrets."
+            exit 1
+          fi
+      - name: Deploy existing Cloudflare Worker
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: backend
+          command: deploy --keep-vars
+      - name: Verify deployed API and Korean source policy
+        run: |
+          base='https://jeebha-api.mo7amed-abus9a.workers.dev'
+          curl --fail --silent --show-error --retry 3 --max-time 20 "$base/health" -o /tmp/health.json
+          curl --fail --silent --show-error --retry 3 --max-time 20 "$base/vehicles?country=KR&source=OnBid" -o /tmp/kr.json
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const health = JSON.parse(readFileSync('/tmp/health.json'));
+          const feed = JSON.parse(readFileSync('/tmp/kr.json'));
+          if (health.status !== 'ok' || health.database !== 'connected') throw new Error('Worker or database is not healthy');
+          if (feed.official_only !== true || !Array.isArray(feed.official_sources) ||
+              feed.official_sources.length !== 1 || feed.official_sources[0].source !== 'OnBid') {
+            throw new Error('Official-only Korean API not verified');
+          }
+          if (!Array.isArray(feed.vehicles) || feed.vehicles.some(v => v.source !== 'OnBid')) throw new Error('Unexpected Korean source');
+          console.log(JSON.stringify({health: health.status, database: health.database, official_only: true,
+            onbid: feed.official_sources[0].status, configured: feed.official_sources[0].configured, count: feed.vehicles.length}));
+          if (!feed.official_sources[0].configured) console.warn('ONBID key still required; deployment is NOT proof of live data.');
+          NODE
