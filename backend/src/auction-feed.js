@@ -1,4 +1,4 @@
-import {providerKey,published,syncKorea,korea,convert,ended} from './korea.js';
+import {providerKey,published,syncKorea,korea,officialKorea,convert,ended} from './korea.js';
 import {config,hiddenLots,sourceEnabled} from './management.js';
 // One bounded page per platform per day. Daily quota guard shared by scheduled and initial sync.
 export async function initFeed(db){
@@ -42,11 +42,12 @@ export async function readFeed(env,filters){
  const attempts=await env.DB.prepare('SELECT source,day,status,http_status,matched FROM auction_attempt').all();
  const res=await env.DB.prepare('SELECT source,payload,refreshed_at FROM auction_feed').all();
  const kr=filters.country==='KR';
- const scope=s=>korea.includes(s)===kr&&(!filters.source||s===filters.source);
+ const scope=s=>(kr?officialKorea.includes(s):!korea.includes(s))&&(!filters.source||s===filters.source);
  const snapshots=(res.results||[]).filter(x=>scope(x.source)&&sourceEnabled(x.source,settings)&&(!kr||published(x.source,settings)&&providerKey(env,x.source)&&attempts.results.some(a=>a.source===x.source&&a.status==='ok')));
  const fresh=snapshots.filter(s=>Date.now()-Date.parse(s.refreshed_at)<36*3600000);
  const price=v=>filters.buy?v.buy_now_cents:(v.current_bid_cents??v.buy_now_cents??v.reference_cents);
  const rows=fresh.flatMap(s=>JSON.parse(s.payload)).map(v=>convert(v.source==='OnBid'&&!settings.onbidPhotos?{...v,image_urls:[]}:v,settings)).filter(v=>!ended(v.auction_at)&&sourceEnabled(v.source,settings)&&!hides.has(v.id)&&(!filters.source||v.source===filters.source)&&(!filters.buy||v.buy_now_cents>0)&&(filters.max===null||(price(v)!==null&&price(v)!==undefined&&price(v)<=filters.max*100))&&[v.title,v.vin,v.lot].some(x=>String(x).toLowerCase().includes(filters.q.toLowerCase())));
  rows.sort((a,b)=>filters.sort==='price'?(price(a)??Infinity)-(price(b)??Infinity):b.first_seen.localeCompare(a.first_seen));
- return {vehicles:rows,mode:'provider_snapshot',country:kr?'KR':'US',configured:kr?korea.some(s=>scope(s)&&!!providerKey(env,s)):!!env.APIBARA_API_KEY,published:!kr||korea.some(s=>scope(s)&&!!providerKey(env,s)&&published(s,settings)&&sourceEnabled(s,settings)),coverage:'limited_daily_sample',sync_status:attempts.results.filter(x=>scope(x.source)).map(({source,status})=>({source,status})),last_sync:snapshots.map(({source,refreshed_at})=>({source,refreshed_at})),stale_sources:snapshots.filter(s=>!fresh.includes(s)).map(s=>s.source)};
+ return {vehicles:rows,...(kr?{official_only:true,official_sources:[{source:'OnBid',authority:'KAMCO/data.go.kr',configured:!!providerKey(env,'OnBid'),status:!providerKey(env,'OnBid')?'key_required':!sourceEnabled('OnBid',settings)?'disabled':!published('OnBid',settings)?'review_required':attempts.results.find(a=>a.source==='OnBid')?.status||'awaiting_sync'}]}:{}),mode:'provider_snapshot',country:kr?'KR':'US',configured:kr?korea.some(s=>scope(s)&&!!providerKey(env,s)):!!env.APIBARA_API_KEY,published:!kr||korea.some(s=>scope(s)&&!!providerKey(env,s)&&published(s,settings)&&sourceEnabled(s,settings)),coverage:'limited_daily_sample',sync_status:attempts.results.filter(x=>scope(x.source)).map(({source,status})=>({source,status})),last_sync:snapshots.map(({source,refreshed_at})=>({source,refreshed_at})),stale_sources:snapshots.filter(s=>!fresh.includes(s)).map(s=>s.source)};
 }
+
