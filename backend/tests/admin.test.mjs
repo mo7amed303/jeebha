@@ -100,3 +100,18 @@ test('ONBID error inside HTTP 200 is not reported as successful data',async t=>{
  const data=(await call('/vehicles?country=KR')).body;
  assert.equal(data.official_sources[0].status,'onbid_error_30');assert.equal(data.vehicles.length,0);assert(!JSON.stringify(data).includes(env.ONBID_SERVICE_KEY));
 });
+
+test('AuctionsAPI demo diagnostics are admin-only and never publish catalog records',async t=>{
+ const {env,call}=fixture();env.AUCTIONS_API_KEY='fixture-demo-key';
+ let requests=0;t.mock.method(globalThis,'fetch',async()=>{requests++;return Response.json({cars:[{id:1,title:'Demo only'}]})});
+ assert.equal((await call('/admin/auctionsapi')).status,401);
+ assert.equal((await call('/admin/auctionsapi',{})).status,401);
+ const {token}=(await call('/admin/login',{password:env.ADMIN_ACCESS_KEY})).body;
+ assert.equal((await call('/admin/auctionsapi',undefined,token)).body.status,'not_tested');
+ assert.equal((await call('/admin/auctionsapi',{},token)).body.status,'schema_review_required');
+ assert.equal((await call('/admin/auctionsapi',{},token)).body.status,'schema_review_required');
+ assert.equal(requests,1);
+ assert.equal((await call('/vehicles')).body.vehicles.length,0);
+ assert.equal((await call('/vehicles?country=KR')).body.official_only,true);
+ assert(!JSON.stringify((await call('/admin/auctionsapi',undefined,token)).body).includes(env.AUCTIONS_API_KEY));
+});
