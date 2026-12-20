@@ -1,5 +1,5 @@
-import {korea} from './korea.js';
-export const baseSettings={krw:0,autobell:true,lotte:true,auctionwini:true,xapi:true,onbid:true,xapiPublic:false,onbidPublic:true,onbidPhotos:false,krPublic:false,krLand:0,krSea:0,krFee:0,fee:450,gate:174,broker:100,land:350,sea:850,other:100,customs:0,rate:7,copart:true,iaa:true, basic:0,premium:0,gold:0};
+import {korea,officialKorea} from './korea.js';
+export const baseSettings={krw:0,autobell:false,lotte:false,auctionwini:false,xapi:false,onbid:true,xapiPublic:false,onbidPublic:true,onbidPhotos:false,krPublic:false,krLand:0,krSea:0,krFee:0,fee:450,gate:174,broker:100,land:350,sea:850,other:100,customs:0,rate:7,copart:true,iaa:true, basic:0,premium:0,gold:0};
 export const sources=['Copart','IAA',...korea];
 export const plans=['basic','premium','gold'];
 export const ports=['Tripoli','Misrata','Benghazi'];
@@ -15,6 +15,7 @@ export async function initManagement(db){
  ]);
 }
 export async function config(db){await initManagement(db);const row=await db.prepare('SELECT data FROM jeebha_config WHERE id=1').first();return {...baseSettings,...(row?JSON.parse(row.data):{})}}
-export function sourceEnabled(s,settings){return sources.includes(s)&&settings[s.toLowerCase()]===true}
+export function sourceEnabled(s,settings){return sources.includes(s)&&(!korea.includes(s)||officialKorea.includes(s))&&settings[s.toLowerCase()]===true}
 export async function hiddenLots(db){return new Set((await db.prepare('SELECT id FROM jeebha_hidden_lots').all()).results.map(x=>x.id))}
 export async function pricing(db){const settings=await config(db);const [rates,fees]=await Promise.all([db.prepare('SELECT * FROM shipping_rates ORDER BY destination,origin LIMIT 500').all(),db.prepare('SELECT * FROM auction_fees ORDER BY source,min_cents LIMIT 500').all()]);return {settings,rates:rates.results,fees:fees.results,estimate:true}}
+
