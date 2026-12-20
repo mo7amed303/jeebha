@@ -42,74 +42,61 @@ test('Admin auth, real data, pricing, user suspension, estimates, ledger and fee
  assert.equal((await call('/admin/logout',{},token)).status,200);assert.equal((await call('/admin/data',undefined,token)).status,401);
  delete env.ADMIN_ACCESS_KEY;assert.equal((await call('/admin/data')).status,503);assert.equal((await call('/pricing')).status,200);
 });
-test('Korean domain selection, private review, native currency and publication',async t=>{
- const {env,call}=fixture();
+test('Korean sources are official-only even with legacy provider keys and settings',async t=>{
+ const {env,call,sql}=fixture();
  const {token}=(await call('/admin/login',{password:env.ADMIN_ACCESS_KEY})).body;
  const act=b=>call('/admin/action',b,token);
- const read=()=>call('/vehicles?country=KR');
- assert.equal((await read()).body.configured,false);
- assert.equal((await call('/vehicles?country=KR&source=IAA')).status,400);
- env.KOREACARS_API_KEY='fixture-secret';
- const domains=[{id:80,domain:'auction.autobell.co.kr'},{id:95,domain:'lotteautoauction.net'},{id:82,domain:'autowini.com'}];
+ env.KOREACARS_API_KEY='fixture-secret';env.XAPIKOREA_API_KEY='legacy-xapi';
  const calls=[];
- t.mock.method(globalThis,'fetch',async u=>{
-  calls.push(u.pathname);assert.equal(u.searchParams.get('api_key'),env.KOREACARS_API_KEY);
-  if(u.pathname==='/domains')return Response.json(domains);
-  const domain=domains.find(d=>String(d.id)===u.searchParams.get('domains[]'));
-  assert.equal(u.searchParams.get('is_auction'),'true');
-  const lot={external:{id:'a-5',domain:{name:domain.domain,id:domain.id},url:'https://'+domain.domain+'/lot'},archived:false,is_auction:true,price:{price:3000000,currency:{name:'krw'}},current_bid:1500000,images:[{original:'https://example.org/car.jpg'},{original:'https://example.org/?api_key=fixture-secret'}]};
-  return Response.json({data:[{brand:{name:'Kia'},model:{name:'K5'},listings:[{...lot,archived:true},{...lot,external:{...lot.external,id:'old'},auction_at:'2000-01-01'},{...lot,is_auction:false},lot]}]})
- });
- for(const source of ['Autobell','LOTTE','AuctionWini','LOTTE'])assert.equal((await act({action:'sync',source})).status,200);
- assert.equal(calls.length,5);assert.equal((await read()).body.vehicles.length,0);
- const view=(await call('/admin/data',undefined,token)).body;
- assert.equal(view.vehicles.length,2);assert.equal(view.feeds.find(x=>x.source==='AuctionWini').status,'not_in_key');
- assert.equal(view.vehicles[0].current_bid_cents,null);
- assert.equal((await act({action:'settings',settings:{...view.settings,krPublic:true,krw:1500}})).status,200);
- const feed=(await read()).body;assert.equal(feed.vehicles.length,2);assert(!JSON.stringify(feed).includes('fixture-secret'));
- assert.equal(feed.vehicles[0].current_bid_cents,100000);assert.equal(feed.vehicles[0].image_urls.length,1);assert.equal(feed.vehicles[0].buy_now_cents,null);
- assert.equal((await call('/vehicles?country=KR&max=999')).body.vehicles.length,0);
- assert.equal((await call('/vehicles')).body.vehicles.length,0);
- assert.equal((await act({action:'vehicle',id:'LOTTE-a-5',hidden:true})).status,200);
- assert.equal((await read()).body.vehicles.length,1);
+ t.mock.method(globalThis,'fetch',async u=>{calls.push(String(u));throw Error('No unofficial requests allowed')});
+ const overview=(await call('/admin/data',undefined,token)).body;
+ assert.equal((await act({action:'settings',settings:{...overview.settings,krPublic:true,autobell:true,lotte:true,auctionwini:true,xapi:true,xapiPublic:true}})).status,200);
+ for(const source of ['Autobell','LOTTE','AuctionWini','XAPI']) {
+  assert.equal((await act({action:'sync',source})).status,409);
+  sql.prepare('INSERT INTO auction_feed(source,payload,refreshed_at) VALUES(?,?,?)').run(source,JSON.stringify([{source,id:source+'-1',title:'Legacy',first_seen:new Date().toISOString()}]),new Date().toISOString());
+  sql.prepare("INSERT INTO auction_attempt(source,day,status) VALUES(?,?,'ok')").run(source,new Date().toISOString().slice(0,10));
+ }
+ const work=[];await worker.scheduled({scheduledTime:Date.parse('2026-01-01T07:00:00Z')},env,{waitUntil:p=>work.push(p)});await Promise.all(work);
+ const read=(await call('/vehicles?country=KR')).body;
+ assert.equal(read.official_only,true);assert.equal(read.configured,false);assert.equal(read.vehicles.length,0);assert.equal(read.official_sources[0].status,'key_required');assert.equal(calls.length,0);
+ assert.equal((await call('/vehicles?country=KR&source=IAA')).status,400);
 });
-
-test('Free Korean sources have independent keys, quotas, rights, prices and expiry',async t=>{
+test('ONBID official list: both contract flags, unique current records and bounded sync',async t=>{
  const {env,call,sql}=fixture();
  const {token}=(await call('/admin/login',{password:env.ADMIN_ACCESS_KEY})).body;
  const act=b=>call('/admin/action',b,token);
  const read=async query=>(await call('/vehicles?country=KR&'+query)).body;
  assert.equal((await act({action:'sync',source:'OnBid'})).status,409);
  env.ONBID_SERVICE_KEY='demo-onbid-key';
- env.XAPIKOREA_API_KEY='demo-xapi-key';
- let x=0,o=0;
- t.mock.method(globalThis,'fetch',async (input,init)=>{
-  const u=new URL(input);
-  if(u.hostname==='apis.data.go.kr'){
-   o++;assert.equal(u.searchParams.get('serviceKey'),env.ONBID_SERVICE_KEY);
-   const item={cltrMngNo:'2026-08',pbctCdtnNo:11,cltrBidEndDt:'20991231130000',lowstBidPrcIndctCont:'1,500,000 원',onbidCltrNm:'Kia K5',drvDstc:31000,thnlImgUrlAdr:'https://example.org/photo.jpg'};
-   return Response.json({header:{resultCode:'00'},body:{items:{item:[item,{...item,cltrBidEndDt:'20141231120000',pbctCdtnNo:12}]}}})
-  }
-  assert.equal(u.hostname,'api.xapikorea.com');assert.equal(init.headers['X-API-Key'],env.XAPIKOREA_API_KEY);x++;
-  if(u.pathname.includes('/cars/'))return Response.json({photos:['https://example.org/car.jpg','https://example.org/'+env.XAPIKOREA_API_KEY]});
-  return Response.json({results:Array.from({length:7},(_,id)=>({source:'encar',id,manufacturer:'Hyundai',price_krw:3000000,mileage_km:50000}))})
+ env.XAPIKOREA_API_KEY='legacy-test-key';
+ const calls=[];
+ t.mock.method(globalThis,'fetch',async input=>{
+  const u=new URL(input);assert.equal(u.hostname,'apis.data.go.kr');
+  assert.equal(u.pathname,'/B010003/OnbidCarListSrvc2/getCarCltrList2');
+  assert.equal(u.searchParams.get('serviceKey'),env.ONBID_SERVICE_KEY);
+  const flag=u.searchParams.get('pvctTrgtYn');calls.push(flag);
+  const item={cltrMngNo:'2026-08',pbctCdtnNo:11,cltrBidEndDt:'209912311300',lowstBidPrcIndctCont:'1,500,000 원',onbidCltrNm:'Kia K5',drvDstc:31000,thnlImgUrlAdr:'https://example.org/photo.jpg'};
+  return Response.json({response:{header:{resultCode:'00'},body:{totalCount:2,items:{item:flag==='N'?[item,{...item,cltrBidEndDt:'20141231120000',pbctCdtnNo:12}]:[{...item,cltrMngNo:'2026-09',pbctCdtnNo:13,lowstBidPrcIndctCont:'비공개'}]}}}})
  });
  for(const _ of [1,2]){const work=[];await worker.scheduled({scheduledTime:Date.parse('2026-01-01T07:00:00Z')},env,{waitUntil:p=>work.push(p)});await Promise.all(work)}
- assert.equal(x,4);assert.equal(o,1);
- const data=await read('');assert.equal(data.vehicles.length,1);
- assert.equal(data.vehicles[0].native_price,1500000);assert.equal(data.vehicles[0].native_bid,null);
- assert.equal(data.vehicles[0].auction_at,'2099-12-31T13:00:00+09:00');assert.deepEqual(data.vehicles[0].image_urls,[]);
- assert.equal((await read('source=XAPI')).published,false);
- const view=(await call('/admin/data',undefined,token)).body;
- assert.ok(view.settings);assert.ok(!JSON.stringify(view).includes('demo-xapi-key'));
- assert.equal((await act({action:'settings',settings:{...view.settings,krw:1500,xapiPublic:true}})).status,200);
- const cars=(await read('source=XAPI')).vehicles;assert.equal(cars.length,7);
- assert.equal(cars[0].reference_cents,200000);assert.equal(cars[0].kind,'listing');
- assert.deepEqual(cars[0].image_urls,['https://example.org/car.jpg']);
+ assert.deepEqual(calls,['N','Y']);
+ const data=await read('');assert.equal(data.vehicles.length,2);assert.equal(data.official_sources[0].status,'ok');
+ const n=data.vehicles.find(v=>!v.private_contract_possible),y=data.vehicles.find(v=>v.private_contract_possible);
+ assert.equal(n.data_authority,'KAMCO/data.go.kr');assert.equal(n.native_price,1500000);assert.equal(n.native_bid,null);assert.equal(n.auction_at,'2099-12-31T13:00:00+09:00');assert.deepEqual(n.image_urls,[]);
+ assert.equal(y.native_price,null);assert.equal(y.buy_now_cents,null);assert.equal((await read('buy=1')).vehicles.length,0);
+ const view=(await call('/admin/data',undefined,token)).body;assert(!JSON.stringify(view).includes(env.ONBID_SERVICE_KEY));
+ assert.equal((await act({action:'settings',settings:{...view.settings,krw:1500}})).status,200);
  assert.equal((await read('max=1500')).vehicles.length,1);
- assert.equal((await read('buy=1')).vehicles.length,0);
- assert.equal((await act({action:'vehicle',id:cars[0].id,hidden:true})).status,200);
- assert.equal((await read('source=XAPI')).vehicles.length,6);
- delete env.ONBID_SERVICE_KEY;assert.equal((await read('source=OnBid')).vehicles.length,0);
+ assert.equal((await act({action:'vehicle',id:n.id,hidden:true})).status,200);
+ assert.equal((await read('')).vehicles.length,1);
  sql.exec("UPDATE auction_feed SET refreshed_at='2021-01-01'");assert.equal((await read('')).vehicles.length,0);
+ delete env.ONBID_SERVICE_KEY;assert.equal((await read('source=OnBid')).configured,false);
+});
+test('ONBID error inside HTTP 200 is not reported as successful data',async t=>{
+ const {env,call}=fixture();env.ONBID_SERVICE_KEY='demo-onbid-key';
+ const {token}=(await call('/admin/login',{password:env.ADMIN_ACCESS_KEY})).body;
+ t.mock.method(globalThis,'fetch',async()=>Response.json({response:{header:{resultCode:'30',resultMsg:'invalid key demo-onbid-key'}}}));
+ await call('/admin/action',{action:'sync',source:'OnBid'},token);
+ const data=(await call('/vehicles?country=KR')).body;
+ assert.equal(data.official_sources[0].status,'onbid_error_30');assert.equal(data.vehicles.length,0);assert(!JSON.stringify(data).includes(env.ONBID_SERVICE_KEY));
 });

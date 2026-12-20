@@ -33,12 +33,16 @@ function base(source,lot,title,price,km){
   native_bid:null,native_price:number(price)||null,odometer:number(km),buy_now_cents:null,
   vin:'',damage:'',location:'',source_url:null,auction_at:null,image_urls:[]}
 }
-async function onbid(key,now){
+async function onbidPage(key,now,contract){
  const u=new URL('https://apis.data.go.kr/B010003/OnbidCarListSrvc2/getCarCltrList2');
  u.search=new URLSearchParams({serviceKey:key.includes('%')?decodeURIComponent(key):key,pageNo:'1',numOfRows:'30',resultType:'json',
-  prptDivCd:'0007,0010,0005,0004,0002,0003,0006,0008,0011,0013',pvctTrgtYn:'N',dspsMthodCd:'0001'});
+  prptDivCd:'0007,0010,0005,0004,0002,0003,0006,0008,0011,0013',pvctTrgtYn:contract,dspsMthodCd:'0001'});
  const data=await get(u),{header,body}=data.response??data;
- if(!body||!/^0+$/.test(str(header?.resultCode)))throw Error('onbid');
+ const code=str(header?.resultCode);
+ if(!body||!/^0+$/.test(code)){
+  // Only retain documented numeric error codes; never expose provider messages or the key.
+  throw Object.assign(Error('onbid'),{providerCode:/^\d{1,3}$/.test(code)?code:undefined})
+ }
  if(str(body.totalCount)==='0')return [];
  const items=body.items?.item??body.items;
  if(!items)throw Error('shape');
@@ -49,37 +53,18 @@ async function onbid(key,now){
   const lot=str(v.cltrMngNo),condition=str(v.pbctCdtnNo);
   if(!lot||!condition)continue;
   const row=base('OnBid',lot+'_'+condition,str(v.onbidCltrNm)||join(v.yrmdl,v.cltrMkrNm,v.carMdlNm),v.lowstBidPrcIndctCont,v.drvDstc);
-  if(row)rows.push({...row,lot,kind:'auction',auction_at:end,location:join(v.lctnSdnm,v.lctnSggnm),image_urls:photos([v.thnlImgUrlAdr],key)})
+  if(row)rows.push({...row,lot,kind:'auction',data_authority:'KAMCO/data.go.kr',private_contract_possible:contract==='Y',auction_at:end,location:join(v.lctnSdnm,v.lctnSggnm),image_urls:photos([v.thnlImgUrlAdr],key)})
  }
  if(!rows.length&&Number(body.totalCount)>0&&!(Array.isArray(items)?items:[items]).some(i=>closes(i.cltrBidEndDt)))throw Error('shape');
  return rows
 }
-async function retail(key){
- const headers={'X-API-Key':key};
- const api='https://api.xapikorea.com/v1/';
- const data=await get(api+'search?source=all&limit=20&lang=en',headers);
- if(!Array.isArray(data.results))throw Error('shape');
- const rows=[];
- let details=0;
- for(const v of data.results.slice(0,20)){
-  const id=str(v.id),market=str(v.source).toLowerCase().replace(/[^a-z0-9]/g,'');
-  const name=({encar:'Encar',kcar:'K Car',kb:'KB ChaChaCha',kbchachacha:'KB ChaChaCha'})[market];
-  if(!name||!/^\w[\w.-]{0,55}$/.test(id))continue;
-  const row=base('XAPI',market+'_'+id,join(v.year,v.manufacturer||v.brand,v.model,v.trim)||str(v.title),v.price_krw,v.mileage_km);
-  if(!row)continue;
-  let images=photos([v.thumbnail_url,v.image_url,...(Array.isArray(v.photos)?v.photos:[])],key);
-  // One search plus at most three detail reads per UTC day (124/month).
-  if(!images.length&&details<3&&market==='encar'&&/^\d+$/.test(id)){
-   details++;
-   try{const d=await get(api+'cars/'+id+'?source=encar&lang=en',headers);images=photos((d.data??d).photos,key)}
-   catch{details=3}
-  }
-  rows.push({...row,lot:id,kind:'listing',marketplace:name,location:str(v.region),image_urls:images})
- }
- if(data.results.length&&!rows.length)throw Error('shape');
- return rows
-}
+// One page for each officially documented private-contract flag; neither flag
+// guarantees a fixed purchase price, so no Buy Now prices are manufactured.
 export async function freeRows(source,key,now){
- const rows=await (source==='OnBid'?onbid(key,now):retail(key));
- return rows.filter(r=>!JSON.stringify(r).includes(key))
+ if(source!=='OnBid')throw Error('Unofficial Korean source disabled');
+ const rows=new Map();
+ for(const contract of ['N','Y'])for(const row of await onbidPage(key,now,contract)){
+  if(!JSON.stringify(row).includes(key))rows.set(row.id,row)
+ }
+ return [...rows.values()]
 }
