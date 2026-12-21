@@ -81,3 +81,21 @@ export async function syncDemoProbe(env,{scheduled=false}={}){
  }
  return probeStatus(env);
 }
+
+
+// A CI-only, 10-minute capability. It can run the existing bounded import
+// and return aggregate checks, never listings or an admin session.
+export async function demoSmoke(request,env){
+ if(request.method!=='POST')return null;
+ const match=typeof env.JEEBHA_DEMO_SMOKE_TOKEN==='string'&&env.JEEBHA_DEMO_SMOKE_TOKEN.match(/^(\d{13}):([a-f0-9]{64})$/);
+ const supplied=(request.headers.get('Authorization')||'').match(/^Bearer ([a-f0-9]{64})$/);
+ if(!match||!supplied||Number(match[1])<=Date.now()||Number(match[1])>Date.now()+15*60000)return null;
+ const enc=new TextEncoder(),expected=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(match[2]))),actual=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(supplied[1])));
+ let diff=0;for(let i=0;i<expected.length;i++)diff|=expected[i]^actual[i];if(diff)return null;
+ const result=await syncDemoProbe(env);
+ const summary=Object.fromEntries(['status','configured','automatic','http_status','cars_received','imported','with_images','with_prices','checked_at'].filter(k=>result[k]!==undefined).map(k=>[k,result[k]]));
+ if(result.status!=='ok')return summary;
+ const filtered=await probeStatus(env,new URLSearchParams('buy=1&max_krw=2000000&sort=price_asc'));
+ const rows=result.vehicles||[];
+ return {...summary,stored:rows.length,filtered:filtered.matched,filters_valid:filtered.vehicles.every((v,i,all)=>v.buy_now&&v.price_krw<=2000000&&(i===0||all[i-1].price_krw<=v.price_krw)),source_scope_valid:rows.every(v=>v.country==='KR'&&v.currency==='KRW'&&[...DOMAINS.values()].includes(v.source))};
+}
