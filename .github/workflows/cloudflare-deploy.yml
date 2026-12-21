@@ -68,3 +68,40 @@ jobs:
           base='https://jeebha-api.mo7amed-abus9a.workers.dev'
           code=$(curl --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' "$base/admin/auctionsapi")
           test "$code" = 401
+
+
+      - name: One-time private demo production smoke test
+        working-directory: backend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          # This deployment test is only authorized during the known free demo date.
+          if [ "$(date -u +%F)" != "2026-12-21" ]; then
+            echo "Demo smoke test skipped: free demo date has passed."
+            exit 0
+          fi
+          base='https://jeebha-api.mo7amed-abus9a.workers.dev'
+          token=$(openssl rand -hex 32)
+          expires=$(node -p 'Date.now()+600000')
+          echo "::add-mask::$token"
+          echo "::add-mask::$expires:$token"
+          cleanup() {
+            printf '{"JEEBHA_DEMO_SMOKE_TOKEN":null}' | npx --yes wrangler@4.176.0 secret bulk
+          }
+          trap cleanup EXIT
+          printf '%s' "$expires:$token" | npx --yes wrangler@4.176.0 secret put JEEBHA_DEMO_SMOKE_TOKEN
+          status=$(curl --silent --show-error --max-time 35 -X POST -H "Authorization: Bearer $token" -o /tmp/demo-smoke.json -w '%{http_code}' "$base/internal/auctionsapi-demo-smoke")
+          test "$status" = 200
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const r=JSON.parse(readFileSync('/tmp/demo-smoke.json'));
+          const safe=Object.fromEntries(['status','configured','automatic','http_status','cars_received','imported','stored','with_images','with_prices','filtered','filters_valid','source_scope_valid','checked_at'].filter(k=>r[k]!==undefined).map(k=>[k,r[k]]));
+          console.log('Demo aggregate:',JSON.stringify(safe));
+          if(r.status!=='ok'||r.stored!==r.imported||r.stored<1||r.with_images<1||r.with_prices<1||!r.filters_valid||!r.source_scope_valid)throw new Error('Live demo import not fully verified');
+          NODE
+          cleanup
+          trap - EXIT
+          code=$(curl --silent --show-error --max-time 20 -X POST -H "Authorization: Bearer $token" -o /dev/null -w '%{http_code}' "$base/internal/auctionsapi-demo-smoke")
+          test "$code" = 404

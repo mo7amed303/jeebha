@@ -118,3 +118,18 @@ test('AuctionsAPI demo diagnostics are admin-only and never publish catalog reco
  assert(!JSON.stringify((await call('/admin/auctionsapi',undefined,token)).body).includes(env.AUCTIONS_API_KEY));
 });
 
+
+test('temporary deployment smoke capability is scoped, expiring and redacted',async t=>{
+ const {env,call}=fixture();env.AUCTIONS_API_KEY='fixture-demo-key';env.AUCTIONS_API_DEMO_EXPIRES='2099-01-01T00:00:00Z';
+ const key='a'.repeat(64),wrong='b'.repeat(64);
+ let requests=0;t.mock.method(globalThis,'fetch',async()=>{requests++;return Response.json({data:[{brand:{name:'Kia'},listings:[{external:{id:'1',domain:{id:55613}},archived:false,is_auction:false,price:{price:123,currency:{name:'krw'}},images:[{preview:'https://example.org/a.jpg'}]}]}]})});
+ const path='/internal/auctionsapi-demo-smoke';
+ assert.equal((await call(path,{},key)).status,404);
+ env.JEEBHA_DEMO_SMOKE_TOKEN=(Date.now()+600000)+':'+key;
+ assert.equal((await call(path,{},wrong)).status,404);assert.equal((await call(path,undefined,key)).status,404);
+ const res=await call(path,{},key);assert.equal(res.status,200);assert.equal(res.body.status,'ok');assert.equal(res.body.stored,1);assert.equal(res.body.with_images,1);assert.equal(res.body.filters_valid,true);assert.equal(res.body.filtered,1);assert.equal(res.body.source_scope_valid,true);assert(!('vehicles' in res.body));assert(!JSON.stringify(res.body).includes(key));assert.equal(requests,1);
+ assert.equal((await call('/admin/auctionsapi',undefined,key)).status,401);
+ await call(path,{},key);assert.equal(requests,1);
+ env.JEEBHA_DEMO_SMOKE_TOKEN=(Date.now()-1000)+':'+key;assert.equal((await call(path,{},key)).status,404);
+ delete env.JEEBHA_DEMO_SMOKE_TOKEN;assert.equal((await call(path,{},key)).status,404);
+});
