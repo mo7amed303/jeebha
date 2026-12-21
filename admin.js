@@ -1,9 +1,9 @@
 'use strict';
 const API='https://jeebha-api.mo7amed-abus9a.workers.dev';
 const $=id=>document.getElementById(id);
-let en=localStorage.getItem('jeebha-admin-language')==='en',token=sessionStorage.getItem('jeebha-admin')||'',data=null,tab='overview',page=0,search='',vehicleSearch='';
+let en=localStorage.getItem('jeebha-admin-language')==='en',token=sessionStorage.getItem('jeebha-admin')||'',data=null,tab=new URLSearchParams(location.search).get('tab')==='auctionsdemo'?'auctionsdemo':'overview',page=0,search='',vehicleSearch='';
 const tr=(ar,eng)=>en?eng:ar;
-const names={overview:['نظرة عامة','Overview'],accounts:['العملاء والتجار','Accounts'],plans:['الاشتراكات','Membership'],vehicles:['السيارات','Vehicles'],feeds:['مصادر المزادات','Auction sources'],shipping:['الشحن','Shipping'],fees:['الرسوم والجمارك','Fees & customs'],finance:['الإيرادات والمصروفات','Finance'],quotes:['تقديرات التكلفة','Estimates'],audit:['سجل الإدارة','Audit log']};
+const names={overview:['نظرة عامة','Overview'],accounts:['العملاء والتجار','Accounts'],plans:['الاشتراكات','Membership'],vehicles:['السيارات','Vehicles'],feeds:['مصادر المزادات','Auction sources'],auctionsdemo:['السيارات الكورية التجريبية','Korean demo cars'],shipping:['الشحن','Shipping'],fees:['الرسوم والجمارك','Fees & customs'],finance:['الإيرادات والمصروفات','Finance'],quotes:['تقديرات التكلفة','Estimates'],audit:['سجل الإدارة','Audit log']};
 const label=k=>tr(...(names[k]||[k,k]));
 const money=n=>'$'+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const date=s=>{if(!s)return '—';const d=new Date(s.includes('T')?s:s.replace(' ','T')+'Z');return Number.isNaN(+d)?s:d.toLocaleString(en?'en-GB':'ar-LY',{timeZone:'Africa/Tripoli',dateStyle:'short',timeStyle:'short'})};
@@ -13,7 +13,7 @@ const tag=(v,cls='')=>E('span','tag '+cls,v);
 function setLanguage(){document.documentElement.lang=en?'en':'ar';document.documentElement.dir=en?'ltr':'rtl';document.querySelectorAll('[data-ar]').forEach(e=>e.textContent=e.dataset[en?'en':'ar']);$('lang').textContent=$('loginLang').textContent=en?'ع':'EN';render()}
 function changeLanguage(){en=!en;localStorage.setItem('jeebha-admin-language',en?'en':'ar');setLanguage()}
 $('lang').onclick=$('loginLang').onclick=changeLanguage;
-function signedOut(msg=''){token='';sessionStorage.removeItem('jeebha-admin');data=null;$('app').hidden=true;$('login').hidden=false;$('modal').close();$('loginStatus').textContent=msg}
+function signedOut(msg=''){token='';sessionStorage.removeItem('jeebha-admin');data=null;$('content').replaceChildren();$('app').hidden=true;$('login').hidden=false;$('modal').close();$('loginStatus').textContent=msg}
 async function api(path,body){const h={Accept:'application/json'};if(token)h.Authorization='Bearer '+token;if(body!==undefined)h['Content-Type']='application/json';let res;try{res=await fetch(API+'/admin/'+path,{headers:h,method:body===undefined?'GET':'POST',body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'})}catch{throw Error(tr('تعذر الاتصال بالخادم','Cannot reach API'))}let d;try{d=await res.json()}catch{throw Error('API '+res.status)}if(!res.ok){if(res.status===401&&path!=='login')signedOut(tr('انتهت الجلسة، أعد الدخول','Session expired. Sign in again.'));if(d.code==='admin_setup_required')throw Error(tr('يلزم إعداد مفتاح الإدارة ADMIN_ACCESS_KEY على Cloudflare.','Set ADMIN_ACCESS_KEY in Cloudflare first.'));throw Error(d.error||'Request failed')}return d}
 $('loginForm').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;$('loginStatus').textContent=tr('جارٍ الاتصال…','Connecting…');try{const d=await api('login',{password:$('key').value});token=d.token;sessionStorage.setItem('jeebha-admin',token);$('key').value='';await load()}catch(err){$('loginStatus').textContent=err.message}finally{b.disabled=false}};
 $('logout').onclick=async()=>{try{await api('logout',{})}catch{}signedOut()};
@@ -45,6 +45,7 @@ if(tab==='overview'){c.append(metrics([[count(),tr('إجمالي الحسابا�
 else if(tab==='accounts')c.append(accountTable());
 else if(tab==='plans'){c.append(metrics(plans.map(p=>[count(x=>x.active_plan===p),p])),panel(tr('أسعار الباقات المقترحة','Proposed plan prices'),E('p','note',tr('Basic مجانية. الأسعار لا تفعّل الدفع أو خصائص مدفوعة تلقائياً؛ فعّل الباقة من الحسابات.','Basic is free. Prices do not enable billing or paid functionality automatically; activate plans in Accounts.')),settingsForm(['premium','gold'])),accountTable())}
 else if(tab==='vehicles'){const q=E('input');q.type='search';q.placeholder=tr('البحث بالاسم أو اللوت','Search name or lot');q.value=vehicleSearch;const wrap=E('div');function draw(){wrap.replaceChildren(table([tr('السيارة','Vehicle'),tr('المنصة','Source'),tr('اللوت','Lot'),tr('شراء مباشر','Buy now'),tr('السعر أو المزايدة','Price or bid'),tr('الحالة','Status'),tr('إجراء','Action')],data.vehicles.filter(v=>[v.title,v.lot,v.vin].some(x=>String(x||'').toLowerCase().includes(vehicleSearch.toLowerCase()))).map(v=>{const cell=E('div','vehicle-cell');try{const url=new URL(v.image_urls?.[0]);if(url.protocol==='https:'){const img=E('img','vehicle-thumb');img.src=url.href;img.loading='lazy';img.referrerPolicy='no-referrer';img.alt='';cell.append(img)}}catch{}cell.append(E('span','',v.title+(v.source==='OnBid'?' · '+tr('الحد الأدنى','Minimum bid')+' · '+v.auction_at.slice(0,10):'')));return [cell,v.marketplace||v.source,v.lot,v.buy_now_cents==null?'—':money(v.buy_now_cents/100),v.current_bid_cents==null?(v.currency&&(v.native_bid??v.native_price)!=null?(v.native_bid??v.native_price)+' '+v.currency:'—'):money(v.current_bid_cents/100),tag(v.hidden?tr('مخفي','Hidden'):v.country==='KR'&&!v.published?tr('معاينة','Preview'):v.stale?tr('قديم','Stale'):tr('ظاهر','Visible'),v.hidden||v.stale?'bad':'good'),B(v.hidden?tr('إظهار','Show'):tr('إخفاء','Hide'),()=>direct({action:'vehicle',id:v.id,hidden:!v.hidden}))]})))}q.oninput=()=>{vehicleSearch=q.value;draw()};draw();c.append(panel('',toolbar(q,E('span','muted',tr('عينة المزود فقط','Provider sample only'))),wrap))}
+else if(tab==='auctionsdemo')c.append(demoPanel());
 else if(tab==='feeds')c.append(panel(tr('تشغيل وإيقاف المصادر','Enable sources'),settingsForm(['copart','iaa'])),panel('ONBID · KAMCO',E('p','note',tr('الربط الكوري عبر البوابة الحكومية الرسمية فقط. أضف المفتاح المجاني إلى أسرار Cloudflare.','Korean integration is via the official government portal only. Add the free key to Cloudflare secrets.')),E('p','note','ONBID_SERVICE_KEY'),E('p','note',tr('طلبان كحد أقصى يومياً؛ السعر المعروض هو الحد الأدنى للمزايدة. باقي المنصات روابط مباشرة حتى توثيق API رسمي مجاني.','At most two requests per UTC day; prices are minimum bids. Other marketplaces are links only pending a documented official free API.')),settingsForm(['onbid','onbidPublic','onbidPhotos','krw'])),panel(tr('التحديث اليومي','Daily synchronization'),E('p','note',tr('التحديث اليدوي يحترم حصة API المجانية: محاولة واحدة لكل مصدر يومياً.','Manual sync respects the free API quota: one attempt per source per day.')),table([tr('المصدر','Source'),tr('API','API'),tr('آخر تحديث','Last sync'),tr('النتيجة','Status'),tr('المطابق','Matched'),tr('إجراء','Action')],data.feeds.filter(f=>['Copart','IAA','OnBid'].includes(f.source)).map(f=>[f.source,tag(f.configured?tr('المفتاح محفوظ','Key set'):tr('ينقص المفتاح','Missing key'),f.configured?'good':'bad'),date(f.refreshed_at),f.status==='not_in_key'?tr('غير متاح في المفتاح','Not in key'):f.status||'—',f.matched??'—',!f.configured||!f.enabled?'—':B(tr('تحديث','Sync'),()=>direct({action:'sync',source:f.source}))]))));
 else if(tab==='shipping')c.append(panel(tr('تكاليف الشحن الافتراضية (USD)','Default shipping costs (USD)'),settingsForm(['land','sea','krLand','krSea'])),panel(tr('أسعار المسارات','Route pricing'),toolbar(E('span','note',tr('لأمريكا استخدم * ولكوريا KR:* أو KR:Busan.','Use * for US routes, KR:* or KR:Busan for Korea.')),B(tr('إضافة مسار','Add route'),()=>shippingEdit(),'primary')),table([tr('المنشأ','Origin'),tr('الوجهة','Destination'),tr('بري','Inland'),tr('بحري','Ocean'),tr('إجراءات','Actions')],data.rates.map(r=>[r.origin,r.destination,money(r.inland_cents/100),money(r.ocean_cents/100),actions(B(tr('تعديل','Edit'),()=>shippingEdit(r)),remove('delete_shipping',r.id))]))));
 else if(tab==='fees')c.append(panel(tr('الرسوم والتقديرات','Fees and estimates'),E('p','note',tr('الجمارك قيمة تقديرية قابلة للتعديل وليست تعريفة رسمية.','Customs is a configurable estimate, not an official tariff.')),settingsForm(['fee','gate','broker','other','customs','rate','krFee'])),panel(tr('شرائح رسوم المزاد','Auction fee brackets'),toolbar(E('span','note',tr('حسب المصدر وسعر السيارة.','By source and vehicle price.')),B(tr('إضافة شريحة','Add bracket'),()=>feeEdit(),'primary')),table([tr('المصدر','Source'),tr('من','From'),tr('إلى','To'),tr('الرسوم','Fee'),tr('إجراءات','Actions')],data.fees.map(r=>[r.source,money(r.min_cents/100),money(r.max_cents/100),money(r.fee_cents/100),actions(B(tr('تعديل','Edit'),()=>feeEdit(r)),remove('delete_fee',r.id))]))));
@@ -52,5 +53,52 @@ else if(tab==='finance')c.append(metrics([[money(tot.revenue_cents/100),tr('ال
 else if(tab==='quotes')c.append(panel(tr('آخر 100 تقدير تكلفة','Latest 100 estimates'),E('p','note',tr('هذه تقديرات المستخدمين وليست مبيعات أو أرباحاً.','These are user estimates, not sales or profit.')),table([tr('المستخدم','User'),'USD','LYD',tr('التاريخ','Date')],data.quotes.map(q=>[q.email,money(q.usd),Number(q.lyd).toLocaleString('en-US'),date(q.created_at)]))));
 else if(tab==='audit')c.append(panel(tr('آخر 100 عملية إدارية','Latest 100 admin actions'),table([tr('العملية','Action'),tr('الهدف','Target'),tr('التاريخ','Date')],data.audit.map(a=>[a.action,a.target,date(a.created_at)]))));
 }
+
+const demoFilters={q:'',source:'',max_krw:'',buy:false,sort:'new'};
+const demoSources=['AutoInside.co.kr','lotteautoauction.net','fem.encar.com','kcar.com','AutoBell.co.kr','AutoHub.co.kr'];
+function demoLink(value){try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password?u.href:null}catch{return null}}
+function demoAmount(value){return Number.isSafeInteger(value)&&value>0?value.toLocaleString(en?'en-GB':'ar-LY')+' KRW':'—'}
+function demoCard(v){
+ const article=E('article','demo-car'),imageBox=E('div','demo-car-photo'),placeholder=E('span','muted',tr('الصورة غير متاحة','Image unavailable'));
+ const images=(Array.isArray(v.image_urls)?v.image_urls:[]).map(demoLink).filter(Boolean);
+ imageBox.append(placeholder);
+ if(images.length){let ix=0;const img=E('img');img.alt=String(v.title||v.make||'');img.loading='lazy';img.referrerPolicy='no-referrer';img.onerror=()=>{if(++ix<images.length)img.src=images[ix];else{img.remove();placeholder.hidden=false}};img.onload=()=>{placeholder.hidden=true};imageBox.append(img);img.src=images[0]}
+ const body=E('div','demo-car-body'),header=E('div','tagged');
+ header.append(tag(v.source||'AuctionsAPI'),tag(v.buy_now?tr('شراء مباشر','Buy now'):v.is_auction?tr('مزاد','Auction'):tr('نوع البيع غير محدد','Sale type unspecified')));
+ body.append(header,E('h3','',v.title||[v.make,v.model,v.year].filter(Boolean).join(' ')||tr('سيارة','Vehicle')));
+ body.append(E('p','muted',[v.year,Number.isSafeInteger(v.odometer_km)?v.odometer_km.toLocaleString()+' km':null].filter(Boolean).join(' · ')));
+ const price=E('div','demo-price');price.append(E('span','muted',v.buy_now?tr('سعر الشراء','Buy now price'):tr('السعر المنشور','Listed price')),E('strong','',demoAmount(v.price_krw)));body.append(price);
+ if(v.bid_krw!=null)body.append(E('p','muted',tr('المزايدة الحالية: ','Current bid: ')+demoAmount(v.bid_krw)));
+ const url=demoLink(v.source_url);if(url){const a=E('a','demo-source',tr('الإعلان الأصلي ↗','Original listing ↗'));a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.referrerPolicy='no-referrer';body.append(a)}
+ article.append(imageBox,body);return article;
+}
+function demoPanel(){
+ const filterForm=E('form','demo-filter'),inputs={};
+ function input(key,label,type='text',options=[]){const l=E('label','',label);let i=E(type==='select'?'select':'input');if(type==='select'){for(const [value,name] of options){const op=E('option','',name);op.value=value;i.append(op)}}else i.type=type;if(type==='checkbox')i.checked=demoFilters[key];else i.value=demoFilters[key];if(type==='number'){i.min='0';i.step='1'}if(type==='search')i.maxLength=100;inputs[key]=i;l.append(i);filterForm.append(l)}
+ input('q',tr('البحث بالماركة أو الموديل','Make or model'),'search');
+ input('source',tr('المصدر','Source'),'select',[['',tr('الكل','All')],...demoSources.map(x=>[x,x])]);
+ input('max_krw',tr('الحد الأعلى للسعر (KRW)','Maximum price (KRW)'),'number');
+ input('sort',tr('الترتيب','Sort'),'select',[['new',tr('الأحدث','Newest')],['price_asc',tr('السعر الأقل أولاً','Lowest price')]]);
+ input('buy',tr('شراء مباشر فقط','Buy now only'),'checkbox');
+ const apply=E('button','primary',tr('عرض النتائج','Show results'));filterForm.append(apply);
+ const wrap=E('div'),note=E('p','note',tr('معاينة خاصة للإدارة من AuctionsAPI Demo — ليست مصدر ONBID الرسمي ولا عروضاً مؤكدة للشراء العام. الأسعار بالوون الكوري، تحقق من السعر والتوفر في الإعلان الأصلي.','Private AuctionsAPI Demo preview, separate from official ONBID and not confirmed public purchase offers. Prices are in KRW; verify availability at the original listing.'));
+ let seq=0;
+ async function draw(){
+  const n=++seq,auth=token;wrap.replaceChildren(E('p','status',tr('جارٍ قراءة العينة المحفوظة…','Loading stored sample…')));apply.disabled=true;
+  try{
+   const params=new URLSearchParams({sort:demoFilters.sort});for(const k of ['q','source','max_krw'])if(demoFilters[k]!=='')params.set(k,demoFilters[k]);if(demoFilters.buy)params.set('buy','1');
+   const d=await api('auctionsapi?'+params);if(n!==seq||token!==auth||!wrap.isConnected)return;
+   const rows=Array.isArray(d.vehicles)?d.vehicles:[];
+   wrap.replaceChildren(metrics([[d.imported??0,tr('السيارات المحفوظة','Stored vehicles')],[rows.length,tr('نتائج الفلتر','Filtered results')],[d.with_images??0,tr('مع روابط صور','With image links')],[d.with_prices??0,tr('مع أسعار','With prices')]]),E('p','note',tr('آخر استيراد: ','Last import: ')+date(d.checked_at)+' · '+tr('التحديث التلقائي: ','Automatic refresh: ')+(d.automatic?tr('مفعّل','On'):tr('غير مفعّل','Off'))));
+   if(rows.length){const grid=E('div','demo-car-grid');grid.append(...rows.map(demoCard));wrap.append(grid)}else wrap.append(E('p','status',tr('لا توجد نتائج متاحة للعرض. تحقق من الفلاتر وصلاحية الفترة التجريبية. حالة المزود: ','No rows available. Check filters and demo validity. Provider status: ')+String(d.status||'—')));
+  }catch(err){if(n===seq&&token===auth&&wrap.isConnected)wrap.replaceChildren(E('p','status',err.message))}
+  finally{if(n===seq)apply.disabled=false}
+ }
+ filterForm.onsubmit=e=>{e.preventDefault();for(const [k,i] of Object.entries(inputs))demoFilters[k]=i.type==='checkbox'?i.checked:i.value;draw()};
+ const p=panel(tr('معاينة السيارات المستوردة','Imported vehicle preview'),note,filterForm,wrap);
+ queueMicrotask(draw);return p;
+}
+
 setLanguage();if(token)load().catch(()=>{});
+
 
