@@ -1,3 +1,4 @@
+import {probeStatus,syncDemoProbe} from './auctionsapi.mjs';
 import {providerKey,published,korea,convert,ended} from './korea.js';
 import {init, limited, digest, random} from './accounts.js';
 import {baseSettings, config, initManagement, pricing, sources, plans, ports, hiddenLots, sourceEnabled} from './management.js';
@@ -25,6 +26,8 @@ export async function adminRoute(req,env,path,json){
  if(!t)return json({error:'Admin sign in required'},401);
  const tokenHash=await digest(t[1]+':'+key);
  if(!await db.prepare('SELECT token_hash FROM jeebha_admin_sessions WHERE token_hash=? AND expires>?').bind(tokenHash,Date.now()).first())return json({error:'Admin session expired'},401);
+ if(path==='/admin/auctionsapi'&&method==='GET'){try{return json(await probeStatus(env,new URL(req.url).searchParams))}catch(e){if(e instanceof RangeError)return json({error:'Invalid max_krw filter'},400);throw e}}
+ if(path==='/admin/auctionsapi'&&method==='POST')return json(await syncDemoProbe(env));
  if(path==='/admin/logout'&&method==='POST'){await db.prepare('DELETE FROM jeebha_admin_sessions WHERE token_hash=?').bind(tokenHash).run();return json({ok:true})}
  if(path==='/admin/data'&&method==='GET'){
   const url=new URL(req.url),page=Math.max(0,Math.min(100000,Math.floor(Number(url.searchParams.get('page'))||0))),q=(url.searchParams.get('q')||'').slice(0,254);
@@ -76,3 +79,4 @@ export async function adminRoute(req,env,path,json){
  }else return invalid();
  ops.push(db.prepare('INSERT INTO jeebha_admin_audit(action,target) VALUES(?,?)').bind(a,target));await db.batch(ops);return json({ok:true})
 }
+

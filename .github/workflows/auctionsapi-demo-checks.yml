@@ -1,0 +1,18 @@
+name: AuctionsAPI demo checks
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - '.github/workflows/auctionsapi-demo-checks.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test backend/tests/admin.test.mjs backend/tests/auctionsapi.test.mjs
