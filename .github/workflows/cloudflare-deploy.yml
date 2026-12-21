@@ -105,7 +105,7 @@ jobs:
           node --input-type=module <<'NODE'
           import {readFileSync} from 'node:fs';
           const r=JSON.parse(readFileSync('/tmp/demo-smoke.json'));
-          const safe=Object.fromEntries(['status','configured','automatic','http_status','cars_received','imported','stored','with_images','with_prices','filtered','filters_valid','source_scope_valid','checked_at'].filter(k=>r[k]!==undefined).map(k=>[k,r[k]]));
+          const safe=Object.fromEntries(['stage','error_type','attempts','status','configured','automatic','http_status','cars_received','imported','stored','with_images','with_prices','filtered','filters_valid','source_scope_valid','checked_at'].filter(k=>r[k]!==undefined).map(k=>[k,r[k]]));
           console.log('Demo aggregate:',JSON.stringify(safe));
           if(r.status!=='ok'||r.stored!==r.imported||r.stored<1||r.with_images<1||r.with_prices<1||!r.filters_valid||!r.source_scope_valid)throw new Error('Live demo import not fully verified');
           NODE

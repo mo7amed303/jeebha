@@ -7,7 +7,7 @@ function safeUrl(v,key){
  if(typeof v!=='string'||v.length>2048||v.includes(key))return null;
  try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password&&!/[?&](api_?key|token|secret|password|key)=/i.test(u.search)?u.href:null}catch{return null}
 }
-const money=p=>Number.isSafeInteger(p?.price)&&p.price>0&&p.currency?.name?.toLowerCase()==='krw'?p.price:null;
+const money=p=>Number.isSafeInteger(p?.price)&&p.price>0&&typeof p.currency?.name==='string'&&p.currency.name.toLowerCase()==='krw'?p.price:null;
 const date=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():null;
 export function normalizeCars(data,key){
  const rows=new Map();
@@ -27,13 +27,16 @@ export function normalizeCars(data,key){
  }
  return [...rows.values()];
 }
-export async function fetchDemo(key,fetcher=fetch){
+export async function fetchDemo(key,fetcher=(url,options)=>fetch(String(url),options)){
  const url=new URL('https://api.auctionsapi.com/search');
  for(const [k,v] of Object.entries({api_key:key,perPage:SIZE,sort:'newest',currency:'krw',lang:'en',vehicle_type:'automobile'}))url.searchParams.set(k,String(v));
  for(const id of DOMAINS.keys())url.searchParams.append('domains[]',String(id));
  const fail=(status,http_status)=>({status,...(http_status?{http_status}:{})});
+ let stage='request';
  try{
-  const r=await fetcher(url,{headers:{Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(12000)});
+  const r=await fetcher(url,{headers:{Accept:'application/json'},redirect:'manual',signal:AbortSignal.timeout(12000)});
+  if(r.status>=300&&r.status<400){await r.body?.cancel();return fail('provider_redirect',r.status)}
+  stage='response';
   if(!r.ok){await r.body?.cancel();return fail('provider_error',r.status)}
   if(Number(r.headers.get('content-length'))>LIMIT){await r.body?.cancel();return fail('response_too_large',r.status)}
   const reader=r.body?.getReader();if(!reader)return fail('empty_response',r.status);
@@ -41,10 +44,11 @@ export async function fetchDemo(key,fetcher=fetch){
   while(true){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>LIMIT){await reader.cancel();return fail('response_too_large',r.status)}raw+=decoder.decode(value,{stream:true})}raw+=decoder.decode();
   let payload;try{payload=JSON.parse(raw)}catch{return fail('non_json_response',r.status)}
   if(!Array.isArray(payload?.data))return fail('invalid_schema',r.status);
+  stage='normalization';
   const rows=normalizeCars(payload.data,key);
   if(payload.data.length&&!rows.length)return fail('no_eligible_listings',r.status);
   return {status:'ok',http_status:r.status,cars_received:payload.data.length,rows};
- }catch{return fail('connection_error')}
+ }catch(e){const error_type=['TypeError','AbortError','TimeoutError','RangeError','Error'].includes(e?.name)?e.name:'Other';return {...fail('connection_error'),stage,error_type}}
 }
 async function init(db){
  await db.prepare('CREATE TABLE IF NOT EXISTS auctionsapi_demo_state (id INTEGER PRIMARY KEY CHECK(id=1), day TEXT NOT NULL, checked_at TEXT NOT NULL, result TEXT NOT NULL, vehicles TEXT NOT NULL)').run();
@@ -66,17 +70,19 @@ export async function probeStatus(env,params=new URLSearchParams()){
  else rows.sort((a,b)=>(b.updated_at||'').localeCompare(a.updated_at||''));
  return {...base,day:row.day,checked_at:row.checked_at,...status,vehicles:rows,matched:rows.length};
 }
-export async function syncDemoProbe(env,{scheduled=false}={}){
+export async function syncDemoProbe(env,{scheduled=false,retryConnection=false}={}){
  const key=keyOf(env);if(!key)return {configured:false,status:'key_required'};
  if(scheduled&&!automatic(env))return {status:'automatic_disabled'};
  // Explicit demo expiry prevents future scheduled or manual calls without a renewed access date.
  if(!active(env))return {status:'demo_expired',configured:true};
  await init(env.DB);
  const now=new Date().toISOString(),day=now.slice(0,10);
- const claim=await env.DB.prepare('INSERT INTO auctionsapi_demo_state(id,day,checked_at,result,vehicles) VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET day=excluded.day,checked_at=excluded.checked_at,result=excluded.result,vehicles=excluded.vehicles WHERE auctionsapi_demo_state.day<>excluded.day').bind(day,now,JSON.stringify({status:'running'}),'[]').run();
+ const claim=await env.DB.prepare(`INSERT INTO auctionsapi_demo_state(id,day,checked_at,result,vehicles) VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET day=excluded.day,checked_at=excluded.checked_at,result=CASE WHEN auctionsapi_demo_state.day=excluded.day THEN ? ELSE excluded.result END,vehicles=excluded.vehicles WHERE auctionsapi_demo_state.day<>excluded.day OR (?=1 AND json_extract(auctionsapi_demo_state.result,'$.status')='connection_error' AND COALESCE(json_extract(auctionsapi_demo_state.result,'$.attempts'),1)<2)`).bind(day,now,JSON.stringify({status:'running',attempts:1}),'[]',JSON.stringify({status:'running',attempts:2}),retryConnection?1:0).run();
  if(claim.meta.changes){
+  const claimed=await env.DB.prepare('SELECT result FROM auctionsapi_demo_state WHERE id=1').first();
+  const attempts=JSON.parse(claimed.result).attempts||1;
   const {rows=[],...result}=await fetchDemo(key);
-  const summary={...result,imported:rows.length,with_images:rows.filter(v=>v.image_urls.length).length,with_prices:rows.filter(v=>v.price_krw!==null).length};
+  const summary={...result,attempts,imported:rows.length,with_images:rows.filter(v=>v.image_urls.length).length,with_prices:rows.filter(v=>v.price_krw!==null).length};
   await env.DB.prepare('UPDATE auctionsapi_demo_state SET checked_at=?,result=?,vehicles=? WHERE id=1 AND day=?').bind(new Date().toISOString(),JSON.stringify(summary),JSON.stringify(rows),day).run();
  }
  return probeStatus(env);
@@ -92,10 +98,12 @@ export async function demoSmoke(request,env){
  if(!match||!supplied||Number(match[1])<=Date.now()||Number(match[1])>Date.now()+15*60000)return null;
  const enc=new TextEncoder(),expected=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(match[2]))),actual=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(supplied[1])));
  let diff=0;for(let i=0;i<expected.length;i++)diff|=expected[i]^actual[i];if(diff)return null;
- const result=await syncDemoProbe(env);
- const summary=Object.fromEntries(['status','configured','automatic','http_status','cars_received','imported','with_images','with_prices','checked_at'].filter(k=>result[k]!==undefined).map(k=>[k,result[k]]));
+ const result=await syncDemoProbe(env,{retryConnection:true});
+ const summary=Object.fromEntries(['stage','error_type','attempts','status','configured','automatic','http_status','cars_received','imported','with_images','with_prices','checked_at'].filter(k=>result[k]!==undefined).map(k=>[k,result[k]]));
  if(result.status!=='ok')return summary;
- const filtered=await probeStatus(env,new URLSearchParams('buy=1&max_krw=2000000&sort=price_asc'));
  const rows=result.vehicles||[];
- return {...summary,stored:rows.length,filtered:filtered.matched,filters_valid:filtered.vehicles.every((v,i,all)=>v.buy_now&&v.price_krw<=2000000&&(i===0||all[i-1].price_krw<=v.price_krw)),source_scope_valid:rows.every(v=>v.country==='KR'&&v.currency==='KRW'&&[...DOMAINS.values()].includes(v.source))};
+ const candidates=rows.filter(v=>v.buy_now&&v.price_krw!==null);
+ const ceiling=candidates.length?Math.min(...candidates.map(v=>v.price_krw)):2000000;
+ const filtered=await probeStatus(env,new URLSearchParams('buy=1&max_krw='+ceiling+'&sort=price_asc'));
+ return {...summary,stored:rows.length,filtered:filtered.matched,filters_valid:filtered.matched===candidates.filter(v=>v.price_krw<=ceiling).length&&filtered.vehicles.every((v,i,all)=>v.buy_now&&v.price_krw<=ceiling&&(i===0||all[i-1].price_krw<=v.price_krw)),source_scope_valid:rows.every(v=>v.country==='KR'&&v.currency==='KRW'&&[...DOMAINS.values()].includes(v.source))};
 }
