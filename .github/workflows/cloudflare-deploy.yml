@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - backend/src/auctionsapi.mjs
+      - .github/workflows/cloudflare-deploy.yml
 
 permissions:
   contents: read
@@ -92,7 +93,14 @@ jobs:
           }
           trap cleanup EXIT
           printf '%s' "$expires:$token" | npx --yes wrangler@4.176.0 secret put JEEBHA_DEMO_SMOKE_TOKEN
-          status=$(curl --silent --show-error --max-time 35 -X POST -H "Authorization: Bearer $token" -o /tmp/demo-smoke.json -w '%{http_code}' "$base/internal/auctionsapi-demo-smoke")
+          # Worker secret deployments can take a few seconds to propagate.
+          for attempt in 1 2 3 4 5 6; do
+            sleep 5
+            status=$(curl --silent --show-error --max-time 35 -X POST -H "Authorization: Bearer $token" -o /tmp/demo-smoke.json -w '%{http_code}' "$base/internal/auctionsapi-demo-smoke")
+            echo "Demo smoke HTTP $status (attempt $attempt)"
+            if [ "$status" = 200 ]; then break; fi
+            if [ "$status" != 404 ] && [ "$status" != 503 ]; then break; fi
+          done
           test "$status" = 200
           node --input-type=module <<'NODE'
           import {readFileSync} from 'node:fs';
@@ -103,5 +111,10 @@ jobs:
           NODE
           cleanup
           trap - EXIT
-          code=$(curl --silent --show-error --max-time 20 -X POST -H "Authorization: Bearer $token" -o /dev/null -w '%{http_code}' "$base/internal/auctionsapi-demo-smoke")
+          for attempt in 1 2 3 4 5 6; do
+            sleep 5
+            code=$(curl --silent --show-error --max-time 20 -X POST -H "Authorization: Bearer $token" -o /dev/null -w '%{http_code}' "$base/internal/auctionsapi-demo-smoke")
+            echo "Capability closure HTTP $code"
+            if [ "$code" = 404 ]; then break; fi
+          done
           test "$code" = 404
