@@ -133,3 +133,12 @@ test('temporary deployment smoke capability is scoped, expiring and redacted',as
  env.JEEBHA_DEMO_SMOKE_TOKEN=(Date.now()-1000)+':'+key;assert.equal((await call(path,{},key)).status,404);
  delete env.JEEBHA_DEMO_SMOKE_TOKEN;assert.equal((await call(path,{},key)).status,404);
 });
+test('production diagnostics allow only a single retry after a connection error',async t=>{
+ const {env,call}=fixture();env.AUCTIONS_API_KEY='fixture-demo-key';env.AUCTIONS_API_DEMO_EXPIRES='2099-01-01T00:00:00Z';
+ const key='a'.repeat(64);env.JEEBHA_DEMO_SMOKE_TOKEN=(Date.now()+600000)+':'+key;
+ let attempts=0;t.mock.method(globalThis,'fetch',async()=>{attempts++;throw new TypeError('fixture error not for logs')});
+ const path='/internal/auctionsapi-demo-smoke';
+ const first=await call(path,{},key);assert.equal(first.body.attempts,1);assert.equal(first.body.stage,'request');
+ const second=await call(path,{},key);assert.equal(second.body.attempts,2);assert.equal(second.body.error_type,'TypeError');
+ const third=await call(path,{},key);assert.equal(third.body.attempts,2);assert.equal(attempts,2);assert(!JSON.stringify(third.body).includes('fixture error'));
+});
