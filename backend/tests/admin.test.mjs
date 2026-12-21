@@ -102,16 +102,19 @@ test('ONBID error inside HTTP 200 is not reported as successful data',async t=>{
 });
 
 test('AuctionsAPI demo diagnostics are admin-only and never publish catalog records',async t=>{
- const {env,call}=fixture();env.AUCTIONS_API_KEY='fixture-demo-key';
- let requests=0;t.mock.method(globalThis,'fetch',async()=>{requests++;return Response.json({cars:[{id:1,title:'Demo only'}]})});
+ const {env,call}=fixture();env.AUCTIONS_API_KEY='fixture-demo-key';env.AUCTIONS_API_DEMO_EXPIRES='2099-01-01T00:00:00Z';
+ let requests=0;t.mock.method(globalThis,'fetch',async()=>{requests++;return Response.json({data:[{brand:{name:'Kia'},listings:[{external:{id:'1',domain:{id:55613}},archived:false,is_auction:false,price:{price:123,currency:{name:'krw'}}}]}]})});
  assert.equal((await call('/admin/auctionsapi')).status,401);
  assert.equal((await call('/admin/auctionsapi',{})).status,401);
  const {token}=(await call('/admin/login',{password:env.ADMIN_ACCESS_KEY})).body;
  assert.equal((await call('/admin/auctionsapi',undefined,token)).body.status,'not_tested');
- assert.equal((await call('/admin/auctionsapi',{},token)).body.status,'schema_review_required');
- assert.equal((await call('/admin/auctionsapi',{},token)).body.status,'schema_review_required');
+ assert.equal((await call('/admin/auctionsapi',{},token)).body.status,'ok');
+ assert.equal((await call('/admin/auctionsapi',{},token)).body.status,'ok');
  assert.equal(requests,1);
+ assert.equal((await call('/admin/auctionsapi?buy=1&max_krw=200',undefined,token)).body.matched,1);
+ assert.equal((await call('/admin/auctionsapi?max_krw=-1',undefined,token)).status,400);
  assert.equal((await call('/vehicles')).body.vehicles.length,0);
  assert.equal((await call('/vehicles?country=KR')).body.official_only,true);
  assert(!JSON.stringify((await call('/admin/auctionsapi',undefined,token)).body).includes(env.AUCTIONS_API_KEY));
 });
+
