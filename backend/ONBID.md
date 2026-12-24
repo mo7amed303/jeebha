@@ -1,0 +1,8 @@
+# Official ONBID integration (free)
+The Korean market uses KAMCO's official vehicle list service only. Documentation/application: https://www.data.go.kr/data/15157233/openapi.do. The portal lists free access, hourly source updates, automatic approval and 1,000 development traffic allowance. A registered account and approved service key are mandatory. Never use a third party's credential or commit a key.
+
+1. Obtain approved access to the vehicle list service and add the key to the existing Cloudflare Worker as an encrypted secret named `ONBID_SERVICE_KEY`. Do not put it in frontend code, GitHub files, logs or screenshots.
+2. In Jeebha Admin > Sources, ensure ONBID and public data are enabled. The photo switch stays off until reuse of the actual thumbnail images is confirmed with the provider. If authorized, turn it on. Configure KRW/USD if USD filters are required.
+3. The hourly Worker Cron (UTC) and admin sync share an atomic hour guard: at most two official requests per UTC hour (48 daily), one page of 30 per documented private-contract flag. This is a bounded sample, not the complete market. US sources still run once daily and the expired demo is not used. 
+4. Public check: https://jeebha-api.mo7amed-abus9a.workers.dev/vehicles?country=KR&source=OnBid . Inspect configured, status, last_sync, count, minimum bid in KRW, active dates, and photo links. Open the Korean website and inspect loaded thumbnails. Never call a test with mock rows a production verification.
+5. Public website: https://jeebha-p7eg.onrender.com/?country=KR . Without a valid official key or successful sync, there are no live Korean listings; the UI will state the missing-key status. Prices are minimum auction bids, not Buy Now.

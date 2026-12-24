@@ -80,13 +80,18 @@ test('ONBID official list: both contract flags, unique current records and bound
  });
  for(const _ of [1,2]){const work=[];await worker.scheduled({scheduledTime:Date.parse('2026-01-01T07:00:00Z')},env,{waitUntil:p=>work.push(p)});await Promise.all(work)}
  assert.deepEqual(calls,['N','Y']);
+ await act({action:'sync',source:'OnBid'});assert.deepEqual(calls,['N','Y']);
+ // Simulate an earlier slot: a later non-US scheduled invocation must fetch ONBID again.
+ sql.exec("UPDATE auction_attempt SET day='2000-01-01T00' WHERE source='OnBid'");
+ const work=[];await worker.scheduled({scheduledTime:Date.parse('2026-01-01T08:00:00Z')},env,{waitUntil:p=>work.push(p)});await Promise.all(work);
+ assert.deepEqual(calls,['N','Y','N','Y']);
  const data=await read('');assert.equal(data.vehicles.length,2);assert.equal(data.official_sources[0].status,'ok');
  const n=data.vehicles.find(v=>!v.private_contract_possible),y=data.vehicles.find(v=>v.private_contract_possible);
  assert.equal(n.data_authority,'KAMCO/data.go.kr');assert.equal(n.native_price,1500000);assert.equal(n.native_bid,null);assert.equal(n.auction_at,'2099-12-31T13:00:00+09:00');assert.deepEqual(n.image_urls,[]);
  assert.equal(y.native_price,null);assert.equal(y.buy_now_cents,null);assert.equal((await read('buy=1')).vehicles.length,0);
  const view=(await call('/admin/data',undefined,token)).body;assert(!JSON.stringify(view).includes(env.ONBID_SERVICE_KEY));
- assert.equal((await act({action:'settings',settings:{...view.settings,krw:1500}})).status,200);
- assert.equal((await read('max=1500')).vehicles.length,1);
+ assert.equal((await act({action:'settings',settings:{...view.settings,krw:1500,onbidPhotos:true}})).status,200);
+ const filtered=await read('max=1500');assert.equal(filtered.vehicles.length,1);assert.equal(filtered.vehicles[0].reference_cents,100000);assert.deepEqual(filtered.vehicles[0].image_urls,['https://example.org/photo.jpg']);
  assert.equal((await act({action:'vehicle',id:n.id,hidden:true})).status,200);
  assert.equal((await read('')).vehicles.length,1);
  sql.exec("UPDATE auction_feed SET refreshed_at='2021-01-01'");assert.equal((await read('')).vehicles.length,0);

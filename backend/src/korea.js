@@ -23,8 +23,9 @@ export async function syncKorea(env,source){
  if(!officialKorea.includes(source))return;
  const key=providerKey(env,source),db=env.DB;
  if(!key)return;
- const day=new Date().toISOString().slice(0,10);
- // Atomic claim: manual and scheduled sync share one attempt per UTC day.
+ const day=new Date().toISOString().slice(0,13);
+ // Atomic claim: manual and scheduled ONBID sync share one attempt per UTC hour.
+ // Two requests per hour (48 per day) keep this well below the documented free quota.
  const claim=await db.prepare("INSERT INTO auction_attempt(source,day,status) VALUES(?,?,'running') ON CONFLICT(source) DO UPDATE SET day=excluded.day,status='running',http_status=NULL,matched=NULL WHERE auction_attempt.day<>excluded.day").bind(source,day).run();
  if(!claim.meta.changes)return;
  const report=(s,http=null,n=null)=>db.prepare('UPDATE auction_attempt SET status=?,http_status=?,matched=? WHERE source=? AND day=?').bind(s,http,n,source,day).run();
@@ -38,3 +39,4 @@ export async function syncKorea(env,source){
   await report('ok',200,rows.size)
  }catch(e){await report(e.providerCode?'onbid_error_'+e.providerCode:e.status?'provider_error':'sync_error',e.status||null)}
 }
+

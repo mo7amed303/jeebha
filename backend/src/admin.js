@@ -75,7 +75,7 @@ export async function adminRoute(req,env,path,json){
   target=body.kind;ops=[db.prepare('INSERT INTO jeebha_ledger(kind,amount_cents,description,entry_date) VALUES(?,?,?,?)').bind(body.kind,cents(body.amount),body.description.trim(),body.date)];
  }else if(a==='sync'){
   if(!sources.includes(body.source))return invalid();if(!(providerKey(env,body.source)))return json({error:'Provider key not configured'},409);if(!sourceEnabled(body.source,await config(db)))return json({error:'Source is disabled'},409);
-  await syncFeed(env,body.source);target=body.source;ops=[db.prepare('INSERT INTO jeebha_admin_audit(action,target) VALUES(?,?)').bind(a,target)];await db.batch(ops);return json({ok:true,note:'Daily provider quota respected; see sync status.'})
+  await syncFeed(env,body.source);target=body.source;ops=[db.prepare('INSERT INTO jeebha_admin_audit(action,target) VALUES(?,?)').bind(a,target)];await db.batch(ops);return json({ok:true,note:'Provider quota respected (ONBID hourly, USA daily); see sync status.'})
  }else return invalid();
  ops.push(db.prepare('INSERT INTO jeebha_admin_audit(action,target) VALUES(?,?)').bind(a,target));await db.batch(ops);return json({ok:true})
 }
